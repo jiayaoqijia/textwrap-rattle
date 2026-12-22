@@ -1,0 +1,48 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loop of `display_width` over the characters of a text.
+from RattleGenerated.Prelude use ThisTarget
+mod Width ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, Takes, encode, encode_all
+from Rattle.textwrap.crate.needs use words-display_width-read-init-goal, words-display_width-read-preserved-goal
+from Rattle.textwrap.specs use ansi_step, char_columns, columns, sat_add
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub words-display_width-read-init {𝓁} : words-display_width-read-init-goal {𝓁}
+words-display_width-read-init known =
+    let good = known.chars-rest.ensures.is_utf8 in
+    (good.0, good.1, known.chars-rest.ensures.same ∙ good.2,
+      ap (columns 0 0) (ap characters_of good.2 ∙ characters_back good.0 good.1))
+
+pub words-display_width-read-preserved {𝓁} : words-display_width-read-preserved-goal {𝓁}
+words-display_width-read-preserved known =
+    let inv = known.read.invariant in
+    let c = known.in-Some.field-0 in
+    let new = known.borrow-next.new in
+    let s = known.read.state in
+    let w = known.read.width in
+    let first : IsFirst known.read.rest c new =
+      subst (λ it. Takes IsFirst known.read.rest it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = took_first inv.0 c new inv.1 (subst (λ it. IsFirst it c new) inv.2 first) in
+    let val = known.ansi_step-next.ensures.value in
+    let st : (ansi_step s c).0 ≡ known.ansi_step-next.result.0 = ap (λ p. p.0) (sym val) in
+    let wd : cond (ansi_step s c).1 (sat_add w (char_columns c)) w ≡ known.if-shown.width =
+      ap (λ p. cond p.1 (sat_add w (char_columns c)) w) (sym val) ∙
+      elim known.if-shown.branch [
+        | inl way ↦
+            ap (λ b. cond b (sat_add w (char_columns c)) w) way.if-shown.is
+            ∙ ap (sat_add w) (sym way.char_width.ensures.value)
+            ∙ sym way.add-width.ensures.value ∙ sym way.width-is
+        | inr way ↦ ap (λ b. cond b (sat_add w (char_columns c)) w) way.if-shown.is ∙ sym way.width-is
+      ] in
+    (took.0, took.1, took.2,
+      inv.3 ∙ ap (columns s w) took.3 ∙ (λ i. columns (st i) (wd i) took.0))

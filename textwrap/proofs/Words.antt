@@ -1,0 +1,17 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas about words that cover a line.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.textwrap.types use words-Word
+from Rattle.textwrap.specs.Words use Covers, Spaces
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub covers_snoc : (text : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) (w : words-Word)
+    → Covers text from ws to → w.start ≡ to → w.start ≤ w.word_end → w.word_end ≤ w.end
+    → Spaces text w.word_end w.end → Covers text from (ws ++ [ w ]) w.end
+covers_snoc text from [] to w c here a b sp = (here ∙ sym c, a, b, sp, refl)
+covers_snoc text from (v ∷ vs) to w c here a b sp =
+    (c.0, c.1, c.2, c.3, covers_snoc text v.end vs to w c.4 here a b sp)

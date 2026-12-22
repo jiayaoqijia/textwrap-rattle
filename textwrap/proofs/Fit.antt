@@ -1,0 +1,112 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Each line of first fit holds one word, or is no wider than the width left for it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.textwrap.specs use AllFit, LineFits, LinesFit, acc, cols, fits, sat_add, sum_from
+from native.Bool use ltb
+from native.List use
+    drop, drop-append_of_le, get_elem?, get_or, length, length-eq-zero_iff, length-take_of_le, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.textwrap.crate.proofs.Utf8 use bool_cases
+
+pub drop_get : (i : ℕ) (l : List (ℕ × ℕ)) (x : ℕ × ℕ) (r : List (ℕ × ℕ)) → drop i l ≡ x ∷ r
+    → (get_elem? l i ≡ some x) × (drop (suc i) l ≡ r) × (i < length l) × ((d : ℕ × ℕ) → get_or l i d ≡ x)
+unfolding drop get_elem? get_or length
+drop_get zero [] x r h = absurd (cc only (h))
+drop_get zero (y ∷ l) x r h = (cc only (h), cc only (h), omega, λ d. cc only (h))
+drop_get (suc i) [] x r h = absurd (cc only (h))
+drop_get (suc i) (y ∷ l) x r h = let n = drop_get i l x r h in (n.0, n.1, omega only (n.2), n.3)
+
+pub drop_zero : (l : List (ℕ × ℕ)) → drop 0 l ≡ l
+unfolding drop
+drop_zero [] = refl
+drop_zero (_ ∷ _) = refl
+
+pub sum_snoc : (a : ℕ) (xs : List (ℕ × ℕ)) (p : ℕ × ℕ) → sum_from a (xs ++ (p ∷ [])) ≡ sat_add (sum_from a xs) (sat_add p.0 p.1)
+sum_snoc a [] (w, s) = refl
+sum_snoc a ((w, s) ∷ xs) p = sum_snoc (sat_add a (sat_add w s)) xs p
+
+pub acc_snoc : (sizes : List (ℕ × ℕ)) (a idx : ℕ) (p : ℕ × ℕ) → a ≤ idx → get_elem? sizes idx ≡ some p
+    → idx < length sizes → acc sizes a (suc idx) ≡ sat_add (acc sizes a idx) (sat_add p.0 p.1)
+acc_snoc sizes a idx p le found lt =
+    let tn : take (suc idx) sizes ≡ take idx sizes ++ (p ∷ []) =
+      ap (λ m. take m sizes) (let q : suc idx ≡ idx + 1 = omega in q) ∙ take_next sizes idx found in
+    let la : a ≤ length (take idx sizes) = omega only (le, length-take_of_le idx sizes (omega only (lt))) in
+    ap (λ t. sum_from 0 (drop a t)) tn
+    ∙ ap (sum_from 0) (drop-append_of_le a (take idx sizes) (p ∷ []) la)
+    ∙ sum_snoc 0 (drop a (take idx sizes)) p
+
+pub acc_self : (sizes : List (ℕ × ℕ)) (idx : ℕ) → idx ≤ length sizes → acc sizes idx idx ≡ 0
+acc_self sizes idx le =
+    let z : length (drop idx (take idx sizes)) ≡ 0 = grind (lengths, le) in
+    ap (sum_from 0) ((length-eq-zero_iff (drop idx (take idx sizes))).0 z)
+
+abbrev pub Inv : (sizes : List (ℕ × ℕ)) (limit start idx width : ℕ) → Type 0
+Inv sizes limit start idx width =
+    (start ≤ idx) × (start ≡ idx → width ≡ 0) × (start < idx → (width ≡ acc sizes start idx) × LineFits sizes limit start idx)
+
+pub fits_fit : (fst rst : ℕ) (sizes sfx : List (ℕ × ℕ)) (idx start width : ℕ) (later : Bool)
+    → drop idx sizes ≡ sfx → idx ≤ length sizes → Inv sizes (cond later rst fst) start idx width
+    → LinesFit sizes (cond later rst fst) rst start (fits fst rst sfx idx start width later) (length sizes)
+fits_fit fst rst sizes [] idx start width later h hi inv =
+    let L = cond later rst fst in
+    let n = length sizes in
+    let end : idx ≡ n = grind (lengths, h, hi) in
+    elim (let c : (start ≡ idx) ⊎ (start < idx) = omega only (inv.0) in c) [
+      | inl same ↦
+          let z : cols sizes start n ≡ 0 = grind (same, end) in
+          inr (omega only (z))
+      | inr lt ↦ subst (LineFits sizes L start) end (inv.2 lt).1
+    ]
+fits_fit fst rst sizes ((w, s) ∷ more) idx start width later h hi inv =
+    let L = cond later rst fst in
+    let dg = drop_get idx sizes (w, s) more h in
+    let A = fits fst rst more (suc idx) idx (sat_add 0 (sat_add w s)) true in
+    let B = fits fst rst more (suc idx) start (sat_add width (sat_add w s)) later in
+    let C = ltb L (sat_add width w) && ltb start idx in
+    let n = length sizes in
+    elim (bool_cases C) [
+      | inl good ↦
+          let lt : start < idx = grind only (good) in
+          let one : sat_add 0 (sat_add w s) ≡ acc sizes idx (suc idx) =
+            sym (acc_snoc sizes idx idx (w, s) omega dg.0 dg.2 ∙ ap (λ x. sat_add x (sat_add w s)) (acc_self sizes idx hi)) in
+          let inv2 : Inv sizes rst idx (suc idx) (sat_add 0 (sat_add w s)) =
+            (omega, λ e. absurd (omega only (e)), λ _. (one, inl refl)) in
+          let ih = fits_fit fst rst sizes more (suc idx) idx (sat_add 0 (sat_add w s)) true dg.1 (omega only (dg.2)) inv2 in
+          subst (λ c. LinesFit sizes L rst start (cond c (idx ∷ A) B) n) (sym good) ((inv.2 lt).1, ih)
+      | inr bad ↦
+          let step : sat_add width (sat_add w s) ≡ acc sizes start (suc idx) × LineFits sizes L start (suc idx) =
+            elim (let c : (start ≡ idx) ⊎ (start < idx) = omega only (inv.0) in c) [
+              | inl same ↦
+                  let wz : width ≡ 0 = inv.1 same in
+                  let a0 : acc sizes start idx ≡ 0 = ap (λ j. acc sizes j idx) same ∙ acc_self sizes idx hi in
+                  (ap (λ x. sat_add x (sat_add w s)) (wz ∙ sym a0)
+                    ∙ sym (acc_snoc sizes start idx (w, s) inv.0 dg.0 dg.2),
+                   inl (ap suc (sym same)))
+              | inr lt ↦
+                  let wa : width ≡ acc sizes start idx = (inv.2 lt).0 in
+                  let fitsw : sat_add width w ≤ L = grind only (bad, lt) in
+                  let c1 : cols sizes start (suc idx) ≡ sat_add (acc sizes start idx) w =
+                    let back : suc idx - 1 ≡ idx = omega in
+                    let ge : get_or sizes idx (0, 0) ≡ (w, s) = dg.3 (0, 0) in
+                    grind (back, ge, lt) in
+                  (ap (λ x. sat_add x (sat_add w s)) wa ∙ sym (acc_snoc sizes start idx (w, s) inv.0 dg.0 dg.2),
+                   inr (subst (λ x. x ≤ L) (sym (c1 ∙ ap (λ x. sat_add x w) (sym wa))) fitsw))
+            ] in
+          let inv2 : Inv sizes L start (suc idx) (sat_add width (sat_add w s)) =
+            (omega only (inv.0), λ e. absurd (omega only (e, inv.0)), λ _. step) in
+          let ih = fits_fit fst rst sizes more (suc idx) start (sat_add width (sat_add w s)) later dg.1
+            (omega only (dg.2)) inv2 in
+          subst (λ c. LinesFit sizes L rst start (cond c (idx ∷ A) B) n) (sym bad) ih
+    ]
+
+pub first_fit_fits : (fst rst : ℕ) (sizes : List (ℕ × ℕ)) → AllFit fst rst sizes
+first_fit_fits fst rst sizes =
+    fits_fit fst rst sizes sizes 0 0 0 false (drop_zero sizes) omega (omega, λ _. refl, λ lt. absurd (omega only (lt)))

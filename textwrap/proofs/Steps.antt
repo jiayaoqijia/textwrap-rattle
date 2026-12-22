@@ -1,0 +1,49 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas for loops that replace each word by its pieces.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.textwrap.specs use Covers, Cut, Spaces, Splits
+from Rattle.textwrap.types use words-Word
+from native.List use get_or, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub spaces_empty : (t : List ℕ) (n : ℕ) → Spaces t n n
+spaces_empty t n j lo hi = absurd (omega only (lo, hi))
+
+pub covers_append : (t : List ℕ) (a : ℕ) (xs : List words-Word) (b : ℕ) (ys : List words-Word) (c : ℕ)
+    → Covers t a xs b → Covers t b ys c → Covers t a (xs ++ ys) c
+covers_append t a [] b ys c h k = subst (λ s. Covers t s ys c) (sym h) k
+covers_append t a (x ∷ xs) b ys c h k = (h.0, h.1, h.2, h.3, covers_append t x.end xs b ys c h.4 k)
+
+pub cut_append : (t : List ℕ) (xs ys : List words-Word) → Cut t xs → Cut t ys → Cut t (xs ++ ys)
+cut_append t [] ys _ k = k
+cut_append t (x ∷ xs) ys h k = (h.0, h.1, h.2, cut_append t xs ys h.3 k)
+
+-- A word kept whole.
+pub splits_one : (t : List ℕ) (w : words-Word) (before : List words-Word) → Splits t w before (before ++ (w ∷ []))
+splits_one t w before = (w ∷ [], refl, λ a b sp. (refl, a, b, sp, refl), λ _ x y z. (x, y, z, tt))
+
+abbrev pub Outer : (t : List ℕ) (words out rest : List words-Word) → Type 0
+Outer t words out rest =
+    (Covers t 0 words (length t) → (m : ℕ) × Covers t 0 out m × Covers t m rest (length t))
+    × (is_utf8 t ≡ true → Cut t words → Cut t out × Cut t rest)
+
+-- The step of such a loop.
+pub outer_step : (t : List ℕ) (words out out' iter rest : List words-Word) (w : words-Word)
+    → iter ≡ w ∷ rest → Outer t words out iter → Splits t w out out' → Outer t words out' rest
+outer_step t words out out' iter rest w it inv sp =
+    let inv2 : Outer t words out (w ∷ rest) = subst (Outer t words out) it inv in
+    (λ c.
+       let got = inv2.0 c in
+       let c2 = got.2 in
+       let cw : Covers t w.start sp.0 w.end = sp.2 c2.1 c2.2 c2.3 in
+       let c1 : Covers t 0 out w.start = subst (Covers t 0 out) (sym c2.0) got.1 in
+       (w.end, subst (λ o. Covers t 0 o w.end) (sym sp.1) (covers_append t 0 out w.start sp.0 w.end c1 cw), c2.4),
+     λ u k.
+       let got = inv2.1 u k in
+       (subst (Cut t) (sym sp.1) (cut_append t out sp.0 got.0 (sp.3 u got.1.0 got.1.1 got.1.2)), got.1.3))

@@ -1,0 +1,12 @@
+{
+  "name": "textwrap-rattle",
+  "version": "0.1.0",
+  "description": "Use textwrap-rattle, text wrapping for Rattle: split text into words, wrap them into lines of a given width with the first-fit algorithm, fill, indent and dedent, with a proof of how first fit chooses the lines.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/textwrap-rattle",
+  "repository": "https://github.com/jiayaoqijia/textwrap-rattle"
+}

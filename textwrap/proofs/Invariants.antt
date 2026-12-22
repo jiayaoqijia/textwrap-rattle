@@ -1,0 +1,229 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.textwrap.crate.given use words-char_before-given, words-word_from-given, words-find_words-given
+from Rattle.textwrap.crate.given use wrap-trimmed_end-given, wrap-wrap_first_fit-given, words-display_width-given
+from Rattle.textwrap.crate.given use words-lossy_width-given, wrap-split_lines-given
+from Rattle.textwrap.crate.given use words-break_apart-given, words-break_words-given, words-split_words-given
+from Rattle.textwrap.crate.given use words-split_hyphens-given, wrap-push_all-given, wrap-sizes_of-given
+from Rattle.textwrap.crate.given use wrap-push_lines-given, wrap-wrap_pieces-given
+from Rattle.textwrap.specs use AllUtf8, WrapsAll, has_byte, join
+from Rattle.textwrap.crate.given use wrap-wrap-given, wrap-has_newline-given, wrap-join_lines-given
+from native.List use take
+from Rattle.textwrap.specs use lines_upto, sizes_of
+from std.Logic use ◌⊎◌, ◌≢◌
+from Rattle.textwrap.types use words-Word
+from Rattle.textwrap.specs use join, texts
+from native.List use drop
+from Rattle.textwrap.specs use columns
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from RattleGenerated.Prelude use List, ℕ, ⊤
+from Rattle.textwrap.specs use Covers, Cut, Spaces, fits, first_fit
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from native.List use get_or
+from std.Bool use true, ◌||◌
+from native.List use length
+from std.List use ◌++◌, ◌∷◌, []
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use ◌<◌, ◌≤◌, ◌+◌, ◌-◌
+from Rattle.textwrap.crate.given use indentation-leading_whitespace-given, indentation-trimmed_length-given
+from Rattle.textwrap.crate.given use indentation-first_differ-given, indentation-split_pieces-given
+from Rattle.textwrap.crate.given use indentation-lines_of-given, indentation-starts_with-given
+from Rattle.textwrap.crate.given use indentation-indent-given, indentation-dedent-given
+from Rattle.textwrap.specs use
+    all_eq, common, dedent_body, first_diff, first_prefix, fix_cr, indent_line, last_end, lead, nl_go, nl_split, part,
+    shorten_all
+from std.List use map
+
+abbrev pub words-char_before {𝓁} : words-char_before-given {𝓁, _}
+words-char_before = record {
+  loop-_round = λ now. now.start < length now.bytes.now;
+}
+
+abbrev pub wrap-trimmed_end {𝓁} : wrap-trimmed_end-given {𝓁, _}
+wrap-trimmed_end = record {
+  loop-_round = λ now. (now.end ≤ length now.line.now) × Spaces now.line.now now.end (length now.line.now)
+      × ((now.end + now._round ≡ length now.line.now) ⊎ (0 < now.end → get_or now.line.now (now.end - 1) 0 ≢ 32));
+}
+
+abbrev pub wrap-push_all {𝓁} : wrap-push_all-given {𝓁, _}
+wrap-push_all = record {
+  loop-b = λ now. now.out.old ++ now.b-iterator ≡ now.args.out.old ++ now.text.now;
+}
+
+abbrev pub wrap-sizes_of {𝓁} : wrap-sizes_of-given {𝓁, _}
+wrap-sizes_of = record {
+  loop-w = λ now. now.sizes ++ sizes_of now.w-iterator ≡ sizes_of now.words.now;
+}
+
+abbrev pub wrap-push_lines {𝓁} : wrap-push_lines-given {𝓁, _}
+wrap-push_lines = record {
+  loop-k = λ now. now.lines.old
+      ≡ lines_upto now.line.now now.words.now now.starts.now now.keep now.first.now now.rest.now now.args.lines.old now.k;
+}
+
+abbrev pub wrap-wrap_first_fit {𝓁} : wrap-wrap_first_fit-given {𝓁, _}
+wrap-wrap_first_fit = record {
+  loop-size = λ now. (now.idx + length now.size-iterator ≡ length now.sizes.now)
+      × (now.start ≤ now.idx)
+      × (now.starts ++ fits now.first now.rest now.size-iterator now.idx now.start now.width now.later
+          ≡ first_fit now.first now.rest now.sizes.now);
+}
+
+abbrev pub words-word_from {𝓁} : words-word_from-given {𝓁, _}
+words-word_from = record {
+  loop-_round = λ now. (now.start ≤ now.word_end) × (now.word_end ≤ now.end)
+      × Spaces now.line.now now.word_end now.end;
+}
+
+abbrev pub words-find_words {𝓁} : words-find_words-given {𝓁, _}
+words-find_words = record {
+  loop-i = λ now. Covers now.line.now 0 now.out now.start × (now.start ≤ now.i)
+      × (now.in_whitespace ≡ true → (0 < now.i) × (get_or now.line.now (now.i - 1) 0 ≡ 32))
+      × (is_utf8 now.line.now ≡ true → Cut now.line.now now.out × IsBoundary now.line.now now.start);
+}
+
+abbrev pub words-display_width {𝓁} : words-display_width-given {𝓁, _}
+words-display_width = record {
+  read = λ now.
+    (left : List ℕ) × AreScalars left × (now.rest ≡ encode_all left)
+    × (columns 0 0 (characters_of now.text.now) ≡ columns now.state now.width left);
+  read-measure = λ now. length now.rest;
+}
+
+abbrev pub words-lossy_width {𝓁} : words-lossy_width-given {𝓁, _}
+words-lossy_width = record {
+  loop-_round = λ now. ⊤;
+}
+
+abbrev pub wrap-split_lines {𝓁} : wrap-split_lines-given {𝓁, _}
+wrap-split_lines = record {
+  loop-_round = λ now. (now.start ≤ now.at) × (now.at ≤ length now.text.now)
+      × (join now.ending.now (texts now.out ++ (drop now.start now.text.now ∷ [])) ≡ now.text.now);
+}
+
+abbrev pub words-break_apart {𝓁} : words-break_apart-given {𝓁, _}
+words-break_apart = record {
+  loop-at = λ now. (pieces : List words-Word) × (now.out.old ≡ now.args.out.old ++ pieces)
+      × (now.w.now.start ≤ now.offset) × (now.offset ≤ now.at)
+      × Covers now.line.now now.w.now.start pieces now.offset
+      × (IsBoundary now.line.now now.w.now.start → Cut now.line.now pieces × IsBoundary now.line.now now.offset);
+}
+
+abbrev pub words-split_hyphens {𝓁} : words-split_hyphens-given {𝓁, _}
+words-split_hyphens = record {
+  loop-idx = λ now. (pieces : List words-Word) × (now.out.old ≡ now.args.out.old ++ pieces)
+      × (now.w.now.start ≤ now.prev) × (now.prev ≤ now.idx)
+      × Covers now.line.now now.w.now.start pieces now.prev
+      × (is_utf8 now.line.now ≡ true → IsBoundary now.line.now now.w.now.start
+          → Cut now.line.now pieces × IsBoundary now.line.now now.prev);
+}
+
+abbrev pub words-break_words {𝓁} : words-break_words-given {𝓁, _}
+words-break_words = record {
+  loop-w = λ now.
+      (Covers now.line.now 0 now.words.now (length now.line.now)
+        → (m : ℕ) × Covers now.line.now 0 now.out m × Covers now.line.now m now.w-iterator (length now.line.now))
+      × (is_utf8 now.line.now ≡ true → Cut now.line.now now.words.now
+        → Cut now.line.now now.out × Cut now.line.now now.w-iterator);
+}
+
+abbrev pub words-split_words {𝓁} : words-split_words-given {𝓁, _}
+words-split_words = record {
+  loop-w = λ now.
+      (Covers now.line.now 0 now.words.now (length now.line.now)
+        → (m : ℕ) × Covers now.line.now 0 now.out m × Covers now.line.now m now.w-iterator (length now.line.now))
+      × (is_utf8 now.line.now ≡ true → Cut now.line.now now.words.now
+        → Cut now.line.now now.out × Cut now.line.now now.w-iterator);
+}
+
+abbrev pub wrap-wrap_pieces {𝓁} : wrap-wrap_pieces-given {𝓁, _}
+wrap-wrap_pieces = record {
+  loop-line = λ now. (after : List (List ℕ))
+      → WrapsAll (texts now.line-iterator) now.options.now.width now.options.now.initial_indent
+          now.options.now.subsequent_indent now.options.now.preserve_trailing_space now.lines after
+      → WrapsAll (texts now.line-iterator-initial) now.options.now.width now.options.now.initial_indent
+          now.options.now.subsequent_indent now.options.now.preserve_trailing_space [] after;
+}
+
+abbrev pub wrap-wrap {𝓁} : wrap-wrap-given {𝓁, _}
+wrap-wrap = record {
+  loop-line = λ now. (now.out ++ now.line-iterator ≡ now.line-iterator-initial) × AllUtf8 now.line-iterator;
+}
+
+abbrev pub wrap-has_newline {𝓁} : wrap-has_newline-given {𝓁, _}
+wrap-has_newline = record {
+  loop-b = λ now. (now.found || has_byte 10 now.b-iterator) ≡ has_byte 10 now.bytes.now;
+}
+
+abbrev pub wrap-join_lines {𝓁} : wrap-join_lines-given {𝓁, _}
+wrap-join_lines = record {
+  loop-i = λ now. now.out ≡ join now.ending.now (take now.i now.lines.now);
+}
+
+abbrev pub indentation-leading_whitespace {𝓁} : indentation-leading_whitespace-given {𝓁, _}
+indentation-leading_whitespace = record {
+  scan = λ now.
+    (left : List ℕ) × AreScalars left × (now.rest ≡ encode_all left)
+    × (lead (characters_of now.text.now) ≡ now.at + lead left) × (now.at + length now.rest ≡ length now.text.now);
+  scan-measure = λ now. length now.rest;
+}
+
+abbrev pub indentation-trimmed_length {𝓁} : indentation-trimmed_length-given {𝓁, _}
+indentation-trimmed_length = record {
+  scan = λ now.
+    (left : List ℕ) × AreScalars left × (now.rest ≡ encode_all left)
+    × (last_end 0 0 (characters_of now.text.now) ≡ last_end now.trimmed now.at left)
+    × (now.at + length now.rest ≡ length now.text.now) × (now.trimmed ≤ now.at);
+  scan-measure = λ now. length now.rest;
+}
+
+abbrev pub indentation-first_differ {𝓁} : indentation-first_differ-given {𝓁, _}
+indentation-first_differ = record {
+  scan = λ now.
+    (la : List ℕ) × (lb : List ℕ) × AreScalars la × AreScalars lb × (now.a ≡ encode_all la) × (now.b ≡ encode_all lb)
+    × (first_diff (characters_of now.line.now) (characters_of now.prefix.now) 0 (length now.line.now)
+        ≡ first_diff la lb now.at (length now.line.now))
+    × (now.at + length now.a ≡ length now.line.now);
+  scan-measure = λ now. length now.a;
+}
+
+abbrev pub indentation-split_pieces {𝓁} : indentation-split_pieces-given {𝓁, _}
+indentation-split_pieces = record {
+  loop-i = λ now. (now.start ≤ now.i)
+    × (nl_go (texts now.out) (part now.text.now now.start now.i) (drop now.i now.text.now) ≡ nl_split now.text.now);
+}
+
+abbrev pub indentation-lines_of {𝓁} : indentation-lines_of-given {𝓁, _}
+indentation-lines_of = record {
+  loop-k = λ now. texts now.out ≡ map (fix_cr now.strip) (take now.k (texts now.pieces));
+}
+
+abbrev pub indentation-starts_with {𝓁} : indentation-starts_with-given {𝓁, _}
+indentation-starts_with = record {
+  loop-j = λ now. now.same ≡ all_eq now.line.now now.prefix.now now.j;
+}
+
+abbrev pub indentation-indent {𝓁} : indentation-indent-given {𝓁, _}
+indentation-indent = record {
+  loop-idx = λ now.
+    now.out ≡ join (10 ∷ []) (map (indent_line now.whole.now now.trimmed.now) (take now.idx (texts now.pieces)));
+}
+
+abbrev pub indentation-dedent {𝓁} : indentation-dedent-given {𝓁, _}
+indentation-dedent = record {
+  loop-k = λ now.
+    (now.next ≤ length (texts now.all)) × (is_utf8 now.prefix.now ≡ true)
+    × (((now.next ≡ length (texts now.all)) × (now.prefix.now ≡ [])
+         × (first_prefix (texts now.all) ≡ first_prefix (drop now.k (texts now.all))))
+      ⊎ ((now.next ≤ now.k) × (now.prefix.now ≡ (first_prefix (texts now.all)).0)
+         × (drop now.next (texts now.all) ≡ (first_prefix (texts now.all)).1)));
+  loop-k-2 = λ now. (is_utf8 now.prefix.now ≡ true)
+    × (shorten_all now.prefix.now (drop now.k (texts now.all)) ≡ common (texts now.all));
+  loop-k-3 = λ now. (now.prefix.now ≡ common (texts now.all))
+    × (now.out ≡ dedent_body (common (texts now.all)) (take now.k (texts now.all)));
+}

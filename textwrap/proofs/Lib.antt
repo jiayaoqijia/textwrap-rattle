@@ -1,0 +1,62 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Words
+pub mod Width
+pub mod Lines
+pub mod Cuts
+pub mod Find
+pub mod Split
+pub mod Steps
+pub mod Pieces
+pub mod Assemble
+pub mod Utf8
+pub mod Fill
+pub mod Restore
+pub mod Fit
+pub mod Indent
+pub mod NlSplit
+pub mod Chars
+pub mod IndentProof
+pub mod DedentProof
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from std.List use append-nil, append_assoc
+from Rattle.textwrap.crate.proofs.Words use covers_snoc
+from Rattle.textwrap.crate.proofs.Lines use length_upto
+from Rattle.textwrap.crate.needs use words-word_from-loop-_round-preserved-goal
+from Rattle.textwrap.specs use Spaces
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use get_elem?-eq-get_or, get_or, length
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc, covers_snoc, length_upto)
+
+pub words-word_from-loop-_round-preserved {𝓁} : words-word_from-loop-_round-preserved-goal {𝓁}
+words-word_from-loop-_round-preserved known =
+    let inv = known.loop-_round.invariant in
+    let line = known.args.line.now in
+    let start = known.args.start in
+    let end = known.args.end in
+    let we = known.loop-_round.word_end in
+    let Inv : ℕ → Type 0 = λ n. (start ≤ n) × (n ≤ end) × Spaces line n end in
+    elim known.after-if-word_end-start.branch [
+      | inl way ↦
+          let short : we - 1 < length line = omega only (way.if-word_end-start.is, way.if-word_end-len.is,
+              way.len.ensures.value) in
+          let at : get_or line (we - 1) 0 ≡ 32 =
+              cc only (way.element-line.is, way.if-line-eq32.is, get_elem?-eq-get_or line 0 {n = we - 1} short) in
+          let spaces : Spaces line (we - 1) end = λ j lo hi.
+              let cases : (j ≡ we - 1) ⊎ (we ≤ j) = omega only (lo, way.if-word_end-start.is) in
+              elim cases [
+                | inl e ↦ subst (λ k. get_or line k 0 ≡ 32) (sym e) at
+                | inr later ↦ inv.2 j later hi
+              ] in
+          let now : Inv (we - 1) = (omega only (way.if-word_end-start.is), omega only (inv.1), spaces) in
+          subst Inv (sym (way.word_end-is ∙ way.word_end.is)) now
+      | inr way ↦ subst Inv (sym way.word_end-is) inv
+    ]

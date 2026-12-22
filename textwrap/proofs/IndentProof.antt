@@ -1,0 +1,183 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `indent` is its spec over the lines of the text.
+from RattleGenerated.Prelude use ThisTarget
+mod IndentProof ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_ascii, test_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use address_space, is_utf8
+from Rattle.textwrap.crate.needs use
+    indentation-indent-as_text-requires-goal, indentation-indent-loop-idx-preserved-goal,
+    indentation-indent-returns-goal, indentation-indent-to_string-requires-goal
+from Rattle.textwrap.crate.proofs.Chars use CharCut, all_get, all_map, cut_part_utf8, last_cut, lines_utf8
+from Rattle.textwrap.crate.proofs.NlSplit use map_snoc, texts_get, texts_len
+from Rattle.textwrap.crate.proofs.Utf8 use join_snoc2, join_utf8, utf8_cat, utf8_cond, utf8_nil
+from Rattle.textwrap.specs use
+    AllUtf8, ends_nl, indent_line, is_blank, join, last_end, lead, lines_of, part, texts, trim_prefix
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, lengths, take, take-length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub map_len : (f : List ℕ → List ℕ) (xs : List (List ℕ)) → length (map f xs) ≡ length xs
+unfolding length
+map_len f [] = refl
+map_len f (x ∷ xs) = ap suc (map_len f xs)
+
+pub nl_utf8 : is_utf8 (10 ∷ []) ≡ true
+nl_utf8 = test_ascii 10 [] omega ∙ utf8_nil
+
+pub trim_utf8 : (w : List ℕ) → is_utf8 w ≡ true → is_utf8 (part w 0 (last_end 0 0 (characters_of w))) ≡ true
+trim_utf8 w h =
+    cut_part_utf8 w (last_end 0 0 (characters_of w)) h
+      (last_cut [] (characters_of w) 0 0 refl (0, let z : 0 ≡ length (take 0 (characters_of w)) = grind (lengths) in grind (lengths)))
+
+pub indentation-indent-as_text-requires {𝓁} : indentation-indent-as_text-requires-goal {𝓁}
+indentation-indent-as_text-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let L = texts known.lines_of-pieces.result in
+    let allL : AllUtf8 L = subst AllUtf8 (sym known.lines_of-pieces.ensures.value) (lines_utf8 false t ht) in
+    let v = known.element-value.value in
+    let g = texts_get known.lines_of-pieces.result known.loop-idx.idx v
+      (subst (λ l. get_elem? l known.loop-idx.idx ≡ some v) known.deref-line.ensures.value known.element-value.is) in
+    all_get L known.loop-idx.idx v.now allL g
+
+pub indentation-indent-loop-idx-preserved {𝓁} : indentation-indent-loop-idx-preserved-goal {𝓁}
+indentation-indent-loop-idx-preserved known =
+    let inv = known.loop-idx.invariant in
+    let idx = known.loop-idx.idx in
+    let L = texts known.lines_of-pieces.result in
+    let W = known.as_bytes-whole.result.now in
+    let T = known.part-trimmed.result.now in
+    let f = indent_line W T in
+    let v = known.element-value.value in
+    let V = v.now in
+    let J = join (10 ∷ []) (map f (take idx L)) in
+    let k1 : (idx + 1) % (address_space known.target) ≡ idx + 1 =
+      ap (λ m. (idx + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-idx-test.is, known.len.range, known.wide_words.address_space) in
+    let g = texts_get known.lines_of-pieces.result idx v
+      (subst (λ l. get_elem? l idx ≡ some v) known.deref-line.ensures.value known.element-value.is) in
+    let mlen : length (map f (take idx L)) ≡ idx =
+      map_len f (take idx L) ∙ grind (lengths, known.loop-idx-test.is, known.len.ensures.value, texts_len known.lines_of-pieces.result) in
+    let target : join (10 ∷ []) (map f (take ((idx + 1) % (address_space known.target)) L))
+        ≡ cond (eqb idx 0) (f V) ((J ++ (10 ∷ [])) ++ f V) =
+      ap (λ m. join (10 ∷ []) (map f (take m L))) k1 ∙ ap (λ l. join (10 ∷ []) (map f l)) (take_next L idx g)
+      ∙ ap (join (10 ∷ [])) (map_snoc f (take idx L) V) ∙ join_snoc2 (10 ∷ []) (f V) (map f (take idx L))
+      ∙ ap (λ n. cond (eqb n 0) (f V) ((J ++ (10 ∷ [])) ++ f V)) mlen in
+    let lw : known.leading_whitespace.result ≡ lead (characters_of V) =
+      known.leading_whitespace.ensures.value ∙ ap (λ x. lead (characters_of x)) known.as_text.ensures.value in
+    let sel : known.if-leading_whitespace-len.out ≡ known.if-idx-gt0.out ++ cond (is_blank V) T W =
+      elim known.if-leading_whitespace-len.branch [
+        | inl way ↦
+            let b : is_blank V ≡ true = grind only (way.if-leading_whitespace-len.is, lw, known.len-2.ensures.value) in
+            way.out-is ∙ way.push_all.ensures.value ∙ sym (ap (λ c. known.if-idx-gt0.out ++ cond c T W) b)
+        | inr way ↦
+            let b : is_blank V ≡ false = grind only (way.if-leading_whitespace-len.is, lw, known.len-2.ensures.value) in
+            way.out-is ∙ way.push_all-else-leading_whitespace-len.ensures.value
+            ∙ sym (ap (λ c. known.if-idx-gt0.out ++ cond c T W) b)
+      ] in
+    let whole : known.borrow-push_all-2.new ≡ known.if-idx-gt0.out ++ f V =
+      known.push_all-2.ensures.value ∙ ap (λ x. x ++ V) sel ∙ append_assoc known.if-idx-gt0.out (cond (is_blank V) T W) V in
+    elim known.if-idx-gt0.branch [
+      | inl way ↦
+          let nz : eqb idx 0 ≡ false = grind only (way.if-idx-gt0.is) in
+          whole ∙ ap (λ x. x ++ f V) (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. x ++ (10 ∷ [])) inv)
+          ∙ sym (target ∙ ap (λ c. cond c (f V) ((J ++ (10 ∷ [])) ++ f V)) nz)
+      | inr way ↦
+          let z : idx ≡ 0 = omega only (way.if-idx-gt0.is) in
+          let zt : eqb idx 0 ≡ true = grind only (z) in
+          let empty : J ≡ [] = ap (λ n. join (10 ∷ []) (map f (take n L))) z in
+          whole ∙ ap (λ x. x ++ f V) (way.out-is ∙ inv ∙ empty)
+          ∙ sym (target ∙ ap (λ c. cond c (f V) ((J ++ (10 ∷ [])) ++ f V)) zt)
+    ]
+
+pub indentation-indent-to_string-requires {𝓁} : indentation-indent-to_string-requires-goal {𝓁}
+indentation-indent-to_string-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let L = texts known.lines_of-pieces.result in
+    let allL : AllUtf8 L = subst AllUtf8 (sym known.lines_of-pieces.ensures.value) (lines_utf8 false t ht) in
+    let W = known.as_bytes-whole.result.now in
+    let T = known.part-trimmed.result.now in
+    let hW : is_utf8 W ≡ true = ap is_utf8 known.as_bytes-whole.ensures.same ∙ test_in known.as_bytes-whole.ensures.is_utf8 in
+    let hT : is_utf8 T ≡ true =
+      ap is_utf8 (known.part-trimmed.ensures.value
+        ∙ ap (part W 0) (known.trimmed_length.ensures.value
+            ∙ ap (λ x. last_end 0 0 (characters_of x)) (sym known.as_bytes-whole.ensures.same)))
+      ∙ trim_utf8 W hW in
+    let f = indent_line W T in
+    let same : known.loop-idx.idx ≡ length L =
+      omega only (known.loop-idx-test.is, known.loop-idx.is-between, known.len.ensures.value, texts_len known.lines_of-pieces.result) in
+    let out_is : known.loop-idx.out ≡ join (10 ∷ []) (map f L) =
+      known.loop-idx.invariant ∙ ap (λ m. join (10 ∷ []) (map f (take m L))) same ∙ ap (λ l. join (10 ∷ []) (map f l)) (take-length L) in
+    let body : is_utf8 known.loop-idx.out ≡ true =
+      ap is_utf8 out_is ∙ join_utf8 (10 ∷ []) (map f L) nl_utf8
+        (all_map f L (λ x hx. utf8_cat (cond (is_blank x) T W) x (utf8_cond (is_blank x) T W hT hW) hx) allL) in
+    elim known.after-if-len-gt0.branch [
+      | inl way ↦
+          ap is_utf8 (way.out-is ∙ way.push-then-text-eq10.ensures.value)
+          ∙ utf8_cat known.loop-idx.out (10 ∷ []) body nl_utf8
+      | inr way ↦ ap is_utf8 way.out-is ∙ body
+    ]
+
+pub indentation-indent-returns {𝓁} : indentation-indent-returns-goal {𝓁}
+indentation-indent-returns known =
+    let s = known.args.s.now in
+    let p = known.args.prefix.now in
+    let t = known.as_bytes-text.result.now in
+    let ts : t ≡ s = known.as_bytes-text.ensures.same in
+    let L = texts known.lines_of-pieces.result in
+    let W = known.as_bytes-whole.result.now in
+    let T = known.part-trimmed.result.now in
+    let ws : W ≡ p = known.as_bytes-whole.ensures.same in
+    let tp : T ≡ trim_prefix p =
+      known.part-trimmed.ensures.value ∙ ap (part W 0) known.trimmed_length.ensures.value
+      ∙ ap (λ x. part x 0 (last_end 0 0 (characters_of p))) ws in
+    let f = indent_line W T in
+    let same : known.loop-idx.idx ≡ length L =
+      omega only (known.loop-idx-test.is, known.loop-idx.is-between, known.len.ensures.value, texts_len known.lines_of-pieces.result) in
+    let lines_eq : L ≡ lines_of false s = known.lines_of-pieces.ensures.value ∙ ap (lines_of false) ts in
+    let body : known.loop-idx.out ≡ join (10 ∷ []) (map (indent_line p (trim_prefix p)) (lines_of false s)) =
+      known.loop-idx.invariant ∙ ap (λ m. join (10 ∷ []) (map f (take m L))) same ∙ ap (λ l. join (10 ∷ []) (map f l)) (take-length L)
+      ∙ ap (λ l. join (10 ∷ []) (map f l)) lines_eq
+      ∙ ap (λ w. join (10 ∷ []) (map (indent_line w T) (lines_of false s))) ws
+      ∙ ap (λ x. join (10 ∷ []) (map (indent_line p x) (lines_of false s))) tp in
+    let B = join (10 ∷ []) (map (indent_line p (trim_prefix p)) (lines_of false s)) in
+    let fin : known.after-if-len-gt0.out ≡ known.loop-idx.out ++ cond (ends_nl s) (10 ∷ []) [] =
+      elim known.after-if-len-gt0.branch [
+        | inl way ↦
+            let n = length t in
+            let b = way.element-text.value in
+            let ln : way.len-then-len-gt0.result ≡ n = way.len-then-len-gt0.ensures.value in
+            let at : get_elem? t (n - 1) ≡ some b = subst (λ m. get_elem? t (m - 1) ≡ some b) ln way.element-text.is in
+            let go : get_or t (n - 1) 0 ≡ b =
+              cc only (at, get_elem?-eq-get_or t 0 (let q : n - 1 < n = omega only (way.if-len-gt0.is, known.len-3.ensures.value) in q)) in
+            let e : ends_nl t ≡ true = grind only (way.if-len-gt0.is, known.len-3.ensures.value, go, way.if-text-eq10.is) in
+            way.out-is ∙ way.push-then-text-eq10.ensures.value
+            ∙ sym (ap (λ c. known.loop-idx.out ++ cond c (10 ∷ []) []) (sym (ap ends_nl ts) ∙ e))
+        | inr way ↦
+            let e : ends_nl t ≡ false =
+              elim way.not-then-len-gt0.branch [
+                | inl w2 ↦ grind only (w2.if-len-gt0.is, known.len-3.ensures.value)
+                | inr w2 ↦
+                    let n = length t in
+                    let b = w2.element-text.value in
+                    let ln : w2.len-then-len-gt0.result ≡ n = w2.len-then-len-gt0.ensures.value in
+                    let at : get_elem? t (n - 1) ≡ some b = subst (λ m. get_elem? t (m - 1) ≡ some b) ln w2.element-text.is in
+                    let go : get_or t (n - 1) 0 ≡ b =
+                      cc only (at, get_elem?-eq-get_or t 0 (let q : n - 1 < n = omega only (w2.if-len-gt0.is, known.len-3.ensures.value) in q)) in
+                    grind only (go, w2.if-text-eq10.is)
+              ] in
+            way.out-is ∙ sym (append-nil known.loop-idx.out)
+            ∙ sym (ap (λ c. known.loop-idx.out ++ cond c (10 ∷ []) []) (sym (ap ends_nl ts) ∙ e))
+      ] in
+    known.to_string.ensures.value ∙ fin ∙ ap (λ x. x ++ cond (ends_nl s) (10 ∷ []) []) body

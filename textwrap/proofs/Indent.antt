@@ -1,0 +1,173 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loops of `indent` and `dedent` over characters.
+from RattleGenerated.Prelude use ThisTarget
+mod Indent ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, Takes, encode, encode_all
+from Rattle.textwrap.crate.needs use
+    indentation-as_text-returns-goal, indentation-first_differ-returns-then-x-y-goal,
+    indentation-first_differ-scan-init-goal, indentation-first_differ-scan-preserved-goal,
+    indentation-leading_whitespace-returns-then-not-is_whitespace-goal, indentation-leading_whitespace-scan-init-goal,
+    indentation-leading_whitespace-scan-preserved-goal, indentation-trimmed_length-scan-init-goal,
+    indentation-trimmed_length-scan-preserved-goal
+from Rattle.textwrap.specs use first_diff, last_end, lead
+from native.Bool use eqb
+from native.List use length, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub indentation-as_text-returns {𝓁} : indentation-as_text-returns-goal {𝓁}
+indentation-as_text-returns known =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let h = rw way.in-Ok.is at known.from_utf8.ensures.value in
+          ap (λ r. r.now) way.value-is ∙ h.1
+      | inr way ↦
+          let h = rw way.in-Err.is at known.from_utf8.ensures.value in
+          absurd (h (test_out known.args.bytes.now known.requires))
+    ]
+
+pub len_cons : (c : ℕ) (rest later new : List ℕ) → rest ≡ encode_all (c ∷ later) → new ≡ encode_all later
+    → length rest ≡ length (encode c) + length new
+len_cons c rest later new h k =
+    let e : rest ≡ encode c ++ new = h ∙ ap (λ x. encode c ++ x) (sym k) in grind (lengths, e)
+
+pub indentation-leading_whitespace-scan-init {𝓁} : indentation-leading_whitespace-scan-init-goal {𝓁}
+indentation-leading_whitespace-scan-init known =
+    let good = known.chars-rest.ensures.is_utf8 in
+    let same = known.chars-rest.ensures.same in
+    let back : characters_of known.args.text.now ≡ good.0 = ap characters_of good.2 ∙ characters_back good.0 good.1 in
+    (good.0, good.1, same ∙ good.2, ap lead back ∙ (let z : lead good.0 ≡ 0 + lead good.0 = omega in z),
+      omega only (ap length same))
+
+pub indentation-leading_whitespace-scan-preserved {𝓁} : indentation-leading_whitespace-scan-preserved-goal {𝓁}
+indentation-leading_whitespace-scan-preserved known =
+    let inv = known.scan.invariant in
+    let c = known.in-Some.field-0 in
+    let new = known.borrow-next.new in
+    let first : IsFirst known.scan.rest c new =
+      subst (λ it. Takes IsFirst known.scan.rest it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = took_first inv.0 c new inv.1 (subst (λ it. IsFirst it c new) inv.2 first) in
+    let ws : is_whitespace c ≡ true = sym known.is_whitespace.ensures.value ∙ known.if-not-is_whitespace.is in
+    let l1 : lead inv.0 ≡ length (encode c) + lead took.0 =
+      ap lead took.3 ∙ ap (λ b. cond b (length (encode c) + lead took.0) 0) ws in
+    let r = len_cons c known.scan.rest took.0 new (inv.2 ∙ ap encode_all took.3) took.2 in
+    (took.0, took.1, took.2,
+      omega only (inv.3, l1, known.at.is, known.len_utf8.ensures.value),
+      omega only (inv.4, r, known.at.is, known.len_utf8.ensures.value))
+
+pub indentation-leading_whitespace-returns-then-not-is_whitespace {𝓁}
+    : indentation-leading_whitespace-returns-then-not-is_whitespace-goal {𝓁}
+indentation-leading_whitespace-returns-then-not-is_whitespace known =
+    let inv = known.scan.invariant in
+    let c = known.in-Some.field-0 in
+    let new = known.borrow-next.new in
+    let first : IsFirst known.scan.rest c new =
+      subst (λ it. Takes IsFirst known.scan.rest it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = took_first inv.0 c new inv.1 (subst (λ it. IsFirst it c new) inv.2 first) in
+    let ws : is_whitespace c ≡ false = sym known.is_whitespace.ensures.value ∙ known.if-not-is_whitespace.is in
+    let l0 : lead inv.0 ≡ 0 = ap lead took.3 ∙ ap (λ b. cond b (length (encode c) + lead took.0) 0) ws in
+    omega only (inv.3, l0)
+
+pub indentation-trimmed_length-scan-init {𝓁} : indentation-trimmed_length-scan-init-goal {𝓁}
+indentation-trimmed_length-scan-init known =
+    let good = known.chars-rest.ensures.is_utf8 in
+    let same = known.chars-rest.ensures.same in
+    let back : characters_of known.args.text.now ≡ good.0 = ap characters_of good.2 ∙ characters_back good.0 good.1 in
+    (good.0, good.1, same ∙ good.2, ap (last_end 0 0) back, omega only (ap length same), omega)
+
+pub indentation-trimmed_length-scan-preserved {𝓁} : indentation-trimmed_length-scan-preserved-goal {𝓁}
+indentation-trimmed_length-scan-preserved known =
+    let inv = known.scan.invariant in
+    let c = known.in-Some.field-0 in
+    let new = known.borrow-next.new in
+    let at = known.scan.at in
+    let tr = known.scan.trimmed in
+    let first : IsFirst known.scan.rest c new =
+      subst (λ it. Takes IsFirst known.scan.rest it new) known.in-Some.is known.next.ensures.value.lower in
+    let took = took_first inv.0 c new inv.1 (subst (λ it. IsFirst it c new) inv.2 first) in
+    let r = len_cons c known.scan.rest took.0 new (inv.2 ∙ ap encode_all took.3) took.2 in
+    let A = at + length (encode c) in
+    let atis : known.at.result ≡ A = known.at.is ∙ ap (λ x. at + x) known.len_utf8.ensures.value in
+    let step : last_end tr at inv.0 ≡ last_end (cond (is_whitespace c) tr A) A took.0 = ap (last_end tr at) took.3 in
+    let tnew : cond (is_whitespace c) tr A ≡ known.if-not-is_whitespace.trimmed =
+      elim known.if-not-is_whitespace.branch [
+        | inl way ↦
+            let ws : is_whitespace c ≡ false = sym known.is_whitespace.ensures.value ∙ way.if-not-is_whitespace.is in
+            ap (λ b. cond b tr A) ws ∙ sym (way.trimmed-is ∙ atis)
+        | inr way ↦
+            let ws : is_whitespace c ≡ true = sym known.is_whitespace.ensures.value ∙ way.if-not-is_whitespace.is in
+            ap (λ b. cond b tr A) ws ∙ sym way.trimmed-is
+      ] in
+    let le : known.if-not-is_whitespace.trimmed ≤ known.at.result =
+      elim known.if-not-is_whitespace.branch [
+        | inl way ↦ omega only (way.trimmed-is)
+        | inr way ↦ omega only (way.trimmed-is, inv.5, known.at.is)
+      ] in
+    (took.0, took.1, took.2,
+      inv.3 ∙ step ∙ ap (λ t. last_end t A took.0) tnew ∙ ap (λ a. last_end known.if-not-is_whitespace.trimmed a took.0) (sym atis),
+      omega only (inv.4, r, known.at.is, known.len_utf8.ensures.value), le)
+
+pub indentation-first_differ-scan-init {𝓁} : indentation-first_differ-scan-init-goal {𝓁}
+indentation-first_differ-scan-init known =
+    let ga = known.chars-a.ensures.is_utf8 in
+    let gb = known.chars-b.ensures.is_utf8 in
+    let ba : characters_of known.args.line.now ≡ ga.0 = ap characters_of ga.2 ∙ characters_back ga.0 ga.1 in
+    let bb : characters_of known.args.prefix.now ≡ gb.0 = ap characters_of gb.2 ∙ characters_back gb.0 gb.1 in
+    (ga.0, gb.0, ga.1, gb.1, known.chars-a.ensures.same ∙ ga.2, known.chars-b.ensures.same ∙ gb.2,
+      ap (λ x. first_diff x (characters_of known.args.prefix.now) 0 (length known.args.line.now)) ba
+      ∙ ap (λ y. first_diff ga.0 y 0 (length known.args.line.now)) bb,
+      omega only (ap length known.chars-a.ensures.same))
+
+pub indentation-first_differ-scan-preserved {𝓁} : indentation-first_differ-scan-preserved-goal {𝓁}
+indentation-first_differ-scan-preserved known =
+    let inv = known.scan.invariant in
+    let x = known.in-Some.field-0 in
+    let y = known.in-Some-next.field-0 in
+    let na = known.borrow-next.new in
+    let nb = known.borrow-next-in-Some.new in
+    let n = length known.args.line.now in
+    let fa : IsFirst known.scan.a x na =
+      subst (λ it. Takes IsFirst known.scan.a it na) known.in-Some.is known.next.ensures.value.lower in
+    let fb : IsFirst known.scan.b y nb =
+      subst (λ it. Takes IsFirst known.scan.b it nb) known.in-Some-next.is known.next-in-Some.ensures.value.lower in
+    let ta = took_first inv.0 x na inv.2 (subst (λ it. IsFirst it x na) inv.4 fa) in
+    let tb = took_first inv.1 y nb inv.3 (subst (λ it. IsFirst it y nb) inv.5 fb) in
+    let same : eqb x y ≡ true = grind only (known.if-x-y.is) in
+    let A = known.scan.at + length (encode x) in
+    let atis : known.at.result ≡ A = known.at.is ∙ ap (λ v. known.scan.at + v) known.len_utf8.ensures.value in
+    let step : first_diff inv.0 inv.1 known.scan.at n ≡ first_diff ta.0 tb.0 A n =
+      ap (λ l. first_diff l inv.1 known.scan.at n) ta.3 ∙ ap (λ l. first_diff (x ∷ ta.0) l known.scan.at n) tb.3
+      ∙ ap (λ b. cond b (first_diff ta.0 tb.0 A n) known.scan.at) same in
+    let r = len_cons x known.scan.a ta.0 na (inv.4 ∙ ap encode_all ta.3) ta.2 in
+    (ta.0, tb.0, ta.1, tb.1, ta.2, tb.2,
+      inv.6 ∙ step ∙ ap (λ a. first_diff ta.0 tb.0 a n) (sym atis),
+      omega only (inv.7, r, known.at.is, known.len_utf8.ensures.value))
+
+pub indentation-first_differ-returns-then-x-y {𝓁} : indentation-first_differ-returns-then-x-y-goal {𝓁}
+indentation-first_differ-returns-then-x-y known =
+    let inv = known.scan.invariant in
+    let x = known.in-Some.field-0 in
+    let y = known.in-Some-next.field-0 in
+    let na = known.borrow-next.new in
+    let nb = known.borrow-next-in-Some.new in
+    let n = length known.args.line.now in
+    let fa : IsFirst known.scan.a x na =
+      subst (λ it. Takes IsFirst known.scan.a it na) known.in-Some.is known.next.ensures.value.lower in
+    let fb : IsFirst known.scan.b y nb =
+      subst (λ it. Takes IsFirst known.scan.b it nb) known.in-Some-next.is known.next-in-Some.ensures.value.lower in
+    let ta = took_first inv.0 x na inv.2 (subst (λ it. IsFirst it x na) inv.4 fa) in
+    let tb = took_first inv.1 y nb inv.3 (subst (λ it. IsFirst it y nb) inv.5 fb) in
+    let differ : eqb x y ≡ false = grind only (known.if-x-y.is) in
+    sym (inv.6 ∙ ap (λ l. first_diff l inv.1 known.scan.at n) ta.3 ∙ ap (λ l. first_diff (x ∷ ta.0) l known.scan.at n) tb.3
+      ∙ ap (λ b. cond b (first_diff ta.0 tb.0 (known.scan.at + length (encode x)) n) known.scan.at) differ)

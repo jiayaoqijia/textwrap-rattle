@@ -1,0 +1,41 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Wraps a paragraph a few ways, with a contract on the function that finds the words of a line.
+
+#![targets("x86_64-linux")]
+
+use textwrap::{Options, Word};
+
+ghost { from Rattle.textwrap.specs use Covers };
+
+/// The words of a line: they follow each other from the start to the end, and each has only spaces after it.
+#[total]
+pub fn words(line: &[u8]) -> Vec<Word>
+    ensures { Covers line.now 0 result (length line.now) }
+{
+    textwrap::find_words(line)
+}
+
+#[unconfined]
+fn main() {
+    let text = "textwrap: a small library for wrapping text.";
+    for line in textwrap::wrap(text, &Options::new(18)) {
+        println!("{}", line);                                     // textwrap: a small
+    }                                                             // library for
+                                                                  // wrapping text.
+    let options = Options::new(20).initial_indent("* ").subsequent_indent("  ");
+    println!("{}", textwrap::fill("one two three four five six", &options));
+    // * one two three four
+    //   five six
+    println!("{}", textwrap::fill("a well-known fact", &Options::new(10)));
+    // a well-
+    // known fact
+    println!("{:?}", textwrap::wrap_first_fit(&[(3, 1), (4, 1), (2, 0)], 8, 8));   // [0, 2]
+    println!("{}", textwrap::dedent("    x = 1\n      y = 2\n"));                 // x = 1
+                                                                                  //   y = 2
+    println!("{}", textwrap::indent("one\n\ntwo\n", "> "));                       // > one
+                                                                                  // >
+                                                                                  // > two
+    println!("{}", words(b"  lead and  trail ").len());                           // 4
+}

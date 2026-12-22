@@ -1,0 +1,132 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `to_string` never meets bytes that aren't UTF-8, the lines are joined, and `fill` and `wrap` give UTF-8.
+from RattleGenerated.Prelude use ThisTarget
+mod Fill ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use address_space, is_utf8
+from Rattle.textwrap.crate.needs use
+    wrap-fill-to_string-2-requires-goal, wrap-fill-to_string-requires-goal, wrap-join_lines-loop-i-preserved-goal,
+    wrap-join_lines-returns-goal, wrap-to_string-returns-goal, wrap-wrap-loop-line-init-goal,
+    wrap-wrap_with-returns-clause-nothing_lost-goal
+from Rattle.textwrap.crate.proofs.Restore use keeps_text
+from Rattle.textwrap.crate.proofs.Utf8 use join_snoc2, join_utf8, text_utf8, trimmed_utf8
+from Rattle.textwrap.specs use AllUtf8, join
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.Bool use eqb
+from native.List use length, lengths, take, take-length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub wrap-to_string-returns {𝓁} : wrap-to_string-returns-goal {𝓁}
+wrap-to_string-returns known =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let h = rw way.in-Ok.is at known.from_utf8.ensures.value in
+          way.value-2-is ∙ h.1
+      | inr way ↦
+          let h = rw way.in-Err.is at known.from_utf8.ensures.value in
+          absurd (h (test_out known.args.bytes known.requires))
+    ]
+
+pub wrap-join_lines-loop-i-preserved {𝓁} : wrap-join_lines-loop-i-preserved-goal {𝓁}
+wrap-join_lines-loop-i-preserved known =
+    let ls = known.args.lines.now in
+    let e = known.args.ending.now in
+    let i = known.loop-i.i in
+    let v = known.element-lines.value in
+    let k1 : (i + 1) % (address_space known.target) ≡ i + 1 =
+      ap (λ m. (i + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-i-test.is, known.len.range, known.wide_words.address_space) in
+    let lt : take (i + 1) ls ≡ take i ls ++ (v ∷ []) = take_next ls i known.element-lines.is in
+    let lt_len : length (take i ls) ≡ i = grind (lengths, known.loop-i-test.is, known.len.ensures.value) in
+    let J = join e (take i ls) in
+    let goal_is : join e (take ((i + 1) % (address_space known.target)) ls) ≡ cond (eqb i 0) v ((J ++ e) ++ v) =
+      ap (λ n. join e (take n ls)) k1 ∙ ap (join e) lt ∙ join_snoc2 e v (take i ls)
+      ∙ ap (λ n. cond (eqb n 0) v ((J ++ e) ++ v)) lt_len in
+    let piece : known.as_slice.result.now ≡ v = known.as_slice.ensures.value in
+    elim known.if-i-gt0.branch [
+      | inl way ↦
+          let f : eqb i 0 ≡ false = grind only (way.if-i-gt0.is) in
+          known.push_all-2.ensures.value
+          ∙ ap (λ x. x ++ known.as_slice.result.now) (way.out-is ∙ way.push_all.ensures.value)
+          ∙ ap (λ x. (x ++ e) ++ known.as_slice.result.now) known.loop-i.invariant
+          ∙ ap (λ x. (J ++ e) ++ x) piece
+          ∙ sym (goal_is ∙ ap (λ b. cond b v ((J ++ e) ++ v)) f)
+      | inr way ↦
+          let z : i ≡ 0 = omega only (way.if-i-gt0.is) in
+          let t : eqb i 0 ≡ true = grind only (z) in
+          let empty : J ≡ [] = ap (λ n. join e (take n ls)) z in
+          known.push_all-2.ensures.value
+          ∙ ap (λ x. x ++ known.as_slice.result.now) (way.out-is ∙ known.loop-i.invariant ∙ empty)
+          ∙ piece
+          ∙ sym (goal_is ∙ ap (λ b. cond b v ((J ++ e) ++ v)) t)
+    ]
+
+pub wrap-join_lines-returns {𝓁} : wrap-join_lines-returns-goal {𝓁}
+wrap-join_lines-returns known =
+    let ls = known.args.lines.now in
+    let same : known.loop-i.i ≡ length ls =
+      omega only (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value) in
+    known.loop-i.invariant ∙ ap (λ n. join known.args.ending.now (take n ls)) same ∙ ap (join known.args.ending.now) (take-length ls)
+
+pub wrap-fill-to_string-requires {𝓁} : wrap-fill-to_string-requires-goal {𝓁}
+wrap-fill-to_string-requires known =
+    let t = known.as_bytes-bytes.result.now in
+    let h : is_utf8 t ≡ true =
+      ap is_utf8 known.as_bytes-bytes.ensures.same ∙ test_in known.as_bytes-bytes.ensures.is_utf8 in
+    ap is_utf8 (known.push_all.ensures.value ∙ ap (λ x. x ++ known.part.result.now) known.new-out.ensures.value
+      ∙ known.part.ensures.value)
+    ∙ trimmed_utf8 t known.trimmed_end.result h known.trimmed_end.ensures.value
+
+pub wrap-fill-to_string-2-requires {𝓁} : wrap-fill-to_string-2-requires-goal {𝓁}
+wrap-fill-to_string-2-requires known =
+    let t = known.as_bytes-bytes.result.now in
+    let e = known.as_bytes-ending.result.now in
+    let o = known.args.options.now in
+    let lines = known.wrap_with-lines.result in
+    let h : is_utf8 t ≡ true =
+      ap is_utf8 known.as_bytes-bytes.ensures.same ∙ test_in known.as_bytes-bytes.ensures.is_utf8 in
+    let he : is_utf8 e ≡ true =
+      ap is_utf8 known.as_bytes-ending.ensures.same ∙ test_in known.as_bytes-ending.ensures.is_utf8 in
+    let ends : (e ≡ 10 ∷ []) ⊎ (e ≡ 13 ∷ 10 ∷ []) =
+      elim known.as_str.ensures.value [
+        | inl a ↦ inl (known.as_bytes-ending.ensures.same ∙ a)
+        | inr b ↦ inr (known.as_bytes-ending.ensures.same ∙ b)
+      ] in
+    let all : AllUtf8 lines =
+      text_utf8 t e o.width o.initial_indent o.subsequent_indent o.preserve_trailing_space lines h
+        (test_in known.as_bytes-first.ensures.is_utf8) (test_in known.as_bytes-rest.ensures.is_utf8) ends
+        known.wrap_with-lines.ensures.value in
+    ap is_utf8 (known.join_lines.ensures.value ∙ ap (join e) known.as_slice.ensures.value) ∙ join_utf8 e lines he all
+
+pub wrap-wrap-loop-line-init {𝓁} : wrap-wrap-loop-line-init-goal {𝓁}
+wrap-wrap-loop-line-init known =
+    let t = known.as_bytes.result.now in
+    let e = known.as_bytes-ending.result.now in
+    let o = known.args.options.now in
+    let lines = known.wrap_with-lines.result in
+    let h : is_utf8 t ≡ true =
+      ap is_utf8 known.as_bytes.ensures.same ∙ test_in known.as_bytes.ensures.is_utf8 in
+    let ends : (e ≡ 10 ∷ []) ⊎ (e ≡ 13 ∷ 10 ∷ []) =
+      elim known.as_str.ensures.value [
+        | inl a ↦ inl (known.as_bytes-ending.ensures.same ∙ a)
+        | inr b ↦ inr (known.as_bytes-ending.ensures.same ∙ b)
+      ] in
+    let all : AllUtf8 lines =
+      text_utf8 t e o.width o.initial_indent o.subsequent_indent o.preserve_trailing_space lines h
+        (test_in known.as_bytes-first.ensures.is_utf8) (test_in known.as_bytes-rest.ensures.is_utf8) ends
+        known.wrap_with-lines.ensures.value in
+    let gives : known.into_iter.result ≡ lines = known.into_iter.ensures.value in
+    (ap (λ x. x ++ known.into_iter.result) known.new-out.ensures.value, subst AllUtf8 (sym gives) all)
+
+pub wrap-wrap_with-returns-clause-nothing_lost {𝓁} : wrap-wrap_with-returns-clause-nothing_lost-goal {𝓁}
+wrap-wrap_with-returns-clause-nothing_lost known =
+    let o = known.args.options.now in
+    keeps_text known.args.text.now known.args.ending.now o.width o.initial_indent o.subsequent_indent
+      o.preserve_trailing_space known.wrap_pieces.result known.wrap_pieces.ensures.value

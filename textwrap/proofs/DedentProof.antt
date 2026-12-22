@@ -1,0 +1,450 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `dedent` is its spec over the lines of the text.
+from RattleGenerated.Prelude use ThisTarget
+mod DedentProof ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Text.Str use test_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use address_space, is_utf8
+from Rattle.textwrap.crate.needs use
+    indentation-dedent-as_text-2-requires-goal, indentation-dedent-as_text-requires-goal,
+    indentation-dedent-as_text-then-starts_with-requires-goal, indentation-dedent-loop-k-2-init-goal,
+    indentation-dedent-loop-k-2-preserved-goal, indentation-dedent-loop-k-3-init-goal,
+    indentation-dedent-loop-k-3-preserved-goal, indentation-dedent-loop-k-init-goal,
+    indentation-dedent-loop-k-preserved-goal, indentation-dedent-returns-goal,
+    indentation-dedent-to_string-requires-goal
+from Rattle.textwrap.crate.proofs.Chars use CharCut, all_get, cut_part_utf8, diff_cut, lead_cut, lines_utf8, utf8_after_prefix
+from Rattle.textwrap.crate.proofs.IndentProof use nl_utf8
+from Rattle.textwrap.crate.proofs.Lines use part_is
+from Rattle.textwrap.crate.proofs.NlSplit use part_empty, texts_get, texts_len
+from Rattle.textwrap.crate.proofs.Utf8 use bool_cases, split_ascii, utf8_cat, utf8_cond, utf8_nil
+from Rattle.textwrap.specs use
+    AllUtf8, all_eq, common, cut_at, dedent, dedent_body, dedent_end, dedent_line, ends_nl, first_diff, first_prefix,
+    lead, lines_of, part, shorten, shorten_all, starts, texts
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, take, take-append-drop, take-length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists of lines.
+
+pub drop_atl : (i : ℕ) (l : List (List ℕ)) (x : List ℕ) → get_elem? l i ≡ some x → drop i l ≡ x ∷ drop (suc i) l
+unfolding drop get_elem?
+drop_atl zero [] x h = absurd (cc only (h))
+drop_atl zero (y ∷ l) x h = ap (λ v. v ∷ l) (cc only (h))
+drop_atl (suc i) [] x h = absurd (cc only (h))
+drop_atl (suc i) (y ∷ l) x h = drop_atl i l x h
+
+pub drop_endl : (l : List (List ℕ)) (i : ℕ) → length l ≤ i → drop i l ≡ []
+drop_endl l i h = grind (lengths, h)
+
+pub drop_zerol : (l : List (List ℕ)) → drop 0 l ≡ l
+drop_zerol l = grind (lengths)
+
+pub take_zerol : (l : List (List ℕ)) → take 0 l ≡ []
+take_zerol l = grind (lengths)
+
+pub body_snoc : (c : List ℕ) (ls : List (List ℕ)) (l : List ℕ)
+    → dedent_body c (ls ++ (l ∷ [])) ≡ dedent_body c ls ++ dedent_line c l
+body_snoc c [] l = append-nil (dedent_line c l)
+body_snoc c (x ∷ ls) l =
+    ap (λ r. dedent_line c x ++ r) (body_snoc c ls l) ∙ sym (append_assoc (dedent_line c x) (dedent_body c ls) (dedent_line c l))
+
+pub part_to_end : (l : List ℕ) (a : ℕ) → a ≤ length l → part l a (length l) ≡ drop a l
+part_to_end l a h = part_is l a (length l) h omega ∙ ap (drop a) (take-length l)
+
+-- ---- A line that starts with the prefix.
+
+pub take_last : (l : List ℕ) (m : ℕ) → m < length l → take (suc m) l ≡ take m l ++ (get_or l m 0 ∷ [])
+take_last l m h = ap (λ n. take n l) (let q : suc m ≡ m + 1 = omega in q) ∙ take_next l m (get_elem?-eq-get_or l 0 h)
+
+pub all_eq_take : (l p : List ℕ) (n : ℕ) → all_eq l p n ≡ true → n ≤ length l → n ≤ length p → take n l ≡ take n p
+all_eq_take l p zero _ _ _ = grind (lengths)
+all_eq_take l p (suc m) h hl hp =
+    let front : all_eq l p m ≡ true = grind only (h) in
+    let same : get_or l m 0 ≡ get_or p m 0 = grind only (h) in
+    take_last l m (omega only (hl)) ∙ ap (λ x. x ++ (get_or l m 0 ∷ [])) (all_eq_take l p m front (omega only (hl)) (omega only (hp)))
+    ∙ ap (λ v. take m p ++ (v ∷ [])) same ∙ sym (take_last p m (omega only (hp)))
+
+pub starts_take : (p l : List ℕ) → starts p l ≡ true → take (length p) l ≡ p
+starts_take p l h =
+    let le : leb (length p) (length l) ≡ true = grind only (h) in
+    let eq : all_eq l p (length p) ≡ true = grind only (h) in
+    all_eq_take l p (length p) eq (grind only (le)) omega ∙ take-length p
+
+pub line_utf8 : (c l : List ℕ) → is_utf8 c ≡ true → is_utf8 l ≡ true → is_utf8 (dedent_line c l) ≡ true
+line_utf8 c l hc hl =
+    let B = starts c l && ltb (lead (characters_of l)) (length l) in
+    let kept : is_utf8 (cond B (drop (length c) l) []) ≡ true =
+      elim (bool_cases B) [
+        | inl yes_b ↦
+            let st : starts c l ≡ true = grind only (yes_b) in
+            let whole : c ++ drop (length c) l ≡ l =
+              ap (λ x. x ++ drop (length c) l) (sym (starts_take c l st)) ∙ take-append-drop (length c) l in
+            ap (λ b. is_utf8 (cond b (drop (length c) l) [])) yes_b
+            ∙ utf8_after_prefix c (drop (length c) l) hc (ap is_utf8 whole ∙ hl)
+        | inr no_b ↦ ap (λ b. is_utf8 (cond b (drop (length c) l) [])) no_b ∙ utf8_nil
+      ] in
+    utf8_cat (cond B (drop (length c) l) []) (10 ∷ []) kept nl_utf8
+
+pub body_utf8 : (c : List ℕ) (ls : List (List ℕ)) → is_utf8 c ≡ true → AllUtf8 ls → is_utf8 (dedent_body c ls) ≡ true
+body_utf8 c [] _ _ = utf8_nil
+body_utf8 c (l ∷ ls) hc a = utf8_cat (dedent_line c l) (dedent_body c ls) (line_utf8 c l hc a.0) (body_utf8 c ls hc a.1)
+
+pub last_get : (l : List ℕ) (m e : ℕ) → m ≡ length l → 0 < m → get_elem? l (m - 1) ≡ some e → get_or l (length l - 1) 0 ≡ e
+last_get l m e lm pos h =
+    let h2 : get_elem? l (length l - 1) ≡ some e = subst (λ x. get_elem? l (x - 1) ≡ some e) lm h in
+    let q : length l - 1 < length l = omega only (lm, pos) in
+    cc only (h2, get_elem?-eq-get_or l 0 q)
+
+-- ---- The goals.
+
+pub indentation-dedent-loop-k-init {𝓁} : indentation-dedent-loop-k-init-goal {𝓁}
+indentation-dedent-loop-k-init known =
+    let A = texts known.lines_of-all.result in
+    let la : known.len-next.result ≡ length A = known.len-next.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let pe : known.part-prefix.result.now ≡ [] = known.part-prefix.ensures.value ∙ part_empty known.as_bytes-text.result.now 0 in
+    (omega only (la), ap is_utf8 pe ∙ utf8_nil, inl (la, pe, ap first_prefix (sym (drop_zerol A))))
+
+pub indentation-dedent-as_text-requires {𝓁} : indentation-dedent-as_text-requires-goal {𝓁}
+indentation-dedent-as_text-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let v = known.element-value.value in
+    all_get A known.loop-k.k v.now hA (texts_get known.lines_of-all.result known.loop-k.k v
+      (subst (λ d. get_elem? d known.loop-k.k ≡ some v) known.deref-line.ensures.value known.element-value.is))
+
+pub indentation-dedent-loop-k-preserved {𝓁} : indentation-dedent-loop-k-preserved-goal {𝓁}
+indentation-dedent-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let k = known.loop-k.k in
+    let lA : known.len.result ≡ length A = known.len.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let lA2 : known.len-2.result ≡ length A = known.len-2.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let k1 : (k + 1) % (address_space known.target) ≡ suc k =
+      ap (λ m. (k + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-k-test.is, known.len.range, known.wide_words.address_space) in
+    elim known.if-next-len.branch [
+      | inl way ↦
+          elim inv.2 [
+            | inr st ↦ absurd (omega only (st.0, way.if-next-len.is, lA2, known.loop-k-test.is, lA))
+            | inl st ↦
+                let v = way.element-value.value in
+                let l = v.now in
+                let g = texts_get known.lines_of-all.result k v
+                  (subst (λ d. get_elem? d k ≡ some v) way.deref-line.ensures.value way.element-value.is) in
+                let hl : is_utf8 l ≡ true = all_get A k l hA g in
+                let at : drop k A ≡ l ∷ drop (suc k) A = drop_atl k A l g in
+                let lw : way.leading_whitespace-w.result ≡ lead (characters_of l) =
+                  way.leading_whitespace-w.ensures.value ∙ ap (λ x. lead (characters_of x)) way.as_text.ensures.value in
+                let ll : way.len-then-next-len.result ≡ length l = way.len-then-next-len.ensures.value in
+                let W = lead (characters_of l) in
+                let pr : List ℕ × List (List ℕ) = (part l 0 W, drop (suc k) A) in
+                let fpk : first_prefix A ≡ cond (ltb W (length l)) pr (first_prefix (drop (suc k) A)) = st.2 ∙ ap first_prefix at in
+                elim way.if-w-len.branch [
+                  | inl w2 ↦
+                      let yes_w : ltb W (length l) ≡ true = grind only (w2.if-w-len.is, lw, ll) in
+                      let fp : first_prefix A ≡ pr = fpk ∙ ap (λ c. cond c pr (first_prefix (drop (suc k) A))) yes_w in
+                      let pn : known.if-next-len.prefix.now ≡ part l 0 W =
+                        ap (λ (r : RefValue (List ℕ)). r.now) (way.prefix-is ∙ w2.prefix-is)
+                        ∙ w2.part-prefix-then-w-len.ensures.value ∙ ap (part l 0) lw in
+                      let nn : known.if-next-len.next ≡ suc k = way.next-is ∙ w2.next-is ∙ w2.next.is ∙ omega in
+                      (omega only (nn, known.loop-k-test.is, lA),
+                        ap is_utf8 pn ∙ cut_part_utf8 l W hl (lead_cut (characters_of l)),
+                        inr (omega only (nn, k1), pn ∙ ap (λ (p : List ℕ × List (List ℕ)). p.0) (sym fp),
+                          ap (λ n. drop n A) nn ∙ ap (λ (p : List ℕ × List (List ℕ)). p.1) (sym fp)))
+                  | inr w2 ↦
+                      let no_w : ltb W (length l) ≡ false = grind only (w2.if-w-len.is, lw, ll) in
+                      let fp : first_prefix A ≡ first_prefix (drop (suc k) A) =
+                        fpk ∙ ap (λ c. cond c pr (first_prefix (drop (suc k) A))) no_w in
+                      let pn : known.if-next-len.prefix.now ≡ known.loop-k.prefix.now =
+                        ap (λ (r : RefValue (List ℕ)). r.now) (way.prefix-is ∙ w2.prefix-is) in
+                      let nn : known.if-next-len.next ≡ known.loop-k.next = way.next-is ∙ w2.next-is in
+                      (omega only (nn, inv.0), ap is_utf8 pn ∙ inv.1,
+                        inl (nn ∙ st.0, pn ∙ st.1, fp ∙ ap (λ n. first_prefix (drop n A)) (sym k1)))
+                ]
+          ]
+      | inr way ↦
+          elim inv.2 [
+            | inl st ↦ absurd (way.if-next-len.is (st.0 ∙ sym lA2))
+            | inr st ↦
+                let pn : known.if-next-len.prefix.now ≡ known.loop-k.prefix.now = ap (λ (r : RefValue (List ℕ)). r.now) way.prefix-is in
+                let nn : known.if-next-len.next ≡ known.loop-k.next = way.next-is in
+                (omega only (nn, inv.0), ap is_utf8 pn ∙ inv.1,
+                  inr (omega only (nn, st.0, k1), pn ∙ st.1, ap (λ n. drop n A) nn ∙ st.2))
+          ]
+    ]
+
+pub indentation-dedent-loop-k-2-init {𝓁} : indentation-dedent-loop-k-2-init-goal {𝓁}
+indentation-dedent-loop-k-2-init known =
+    let inv = known.loop-k.invariant in
+    let A = texts known.lines_of-all.result in
+    let lA : known.len.result ≡ length A = known.len.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let kk : known.loop-k.k ≡ length A = omega only (known.loop-k-test.is, known.loop-k.is-between, lA) in
+    let p = known.loop-k.prefix.now in
+    elim inv.2 [
+      | inl st ↦
+          let d : drop known.loop-k.k A ≡ [] = drop_endl A known.loop-k.k (omega only (kk)) in
+          let fp : first_prefix A ≡ first_prefix [] = st.2 ∙ ap first_prefix d in
+          let dn : drop known.loop-k.next A ≡ [] = drop_endl A known.loop-k.next (omega only (st.0)) in
+          (inv.1, ap (shorten_all p) dn ∙ st.1 ∙ sym (ap (λ (q : List ℕ × List (List ℕ)). shorten_all q.0 q.1) fp))
+      | inr st ↦
+          (inv.1, ap (shorten_all p) st.2 ∙ ap (λ x. shorten_all x (first_prefix A).1) st.1)
+    ]
+
+pub indentation-dedent-as_text-2-requires {𝓁} : indentation-dedent-as_text-2-requires-goal {𝓁}
+indentation-dedent-as_text-2-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let v = known.element-value.value in
+    all_get A known.loop-k-2.k v.now hA (texts_get known.lines_of-all.result known.loop-k-2.k v
+      (subst (λ d. get_elem? d known.loop-k-2.k ≡ some v) known.deref-line-2.ensures.value known.element-value.is))
+
+pub indentation-dedent-loop-k-2-preserved {𝓁} : indentation-dedent-loop-k-2-preserved-goal {𝓁}
+indentation-dedent-loop-k-2-preserved known =
+    let inv = known.loop-k-2.invariant in
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let k = known.loop-k-2.k in
+    let p = known.loop-k-2.prefix.now in
+    let v = known.element-value.value in
+    let l = v.now in
+    let g = texts_get known.lines_of-all.result k v
+      (subst (λ d. get_elem? d k ≡ some v) known.deref-line-2.ensures.value known.element-value.is) in
+    let hl : is_utf8 l ≡ true = all_get A k l hA g in
+    let at : drop k A ≡ l ∷ drop (suc k) A = drop_atl k A l g in
+    let k1 : (k + 1) % (address_space known.target) ≡ suc k =
+      ap (λ m. (k + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-k-2-test.is, known.len-3.range, known.wide_words.address_space) in
+    let d = first_diff (characters_of l) (characters_of p) 0 (length l) in
+    let dd : known.first_differ-differ.result ≡ d =
+      known.first_differ-differ.ensures.value
+      ∙ ap (λ x. first_diff (characters_of x) (characters_of known.as_text-3.result.now) 0 (length x)) known.as_text-2.ensures.value
+      ∙ ap (λ y. first_diff (characters_of l) (characters_of y) 0 (length l)) known.as_text-3.ensures.value in
+    let l4 : known.len-4.result ≡ length l = known.len-4.ensures.value in
+    let step : shorten_all (shorten p l) (drop (suc k) A) ≡ common A = sym (ap (shorten_all p) at) ∙ inv.1 in
+    let P2 = known.after-if-differ-len.prefix.now in
+    elim known.after-if-differ-len.branch [
+      | inl way ↦
+          let lp : way.len-then-differ-len.result ≡ length p = way.len-then-differ-len.ensures.value in
+          let yes_d : (ltb d (length l) && ltb d (length p)) ≡ true =
+            grind only (way.if-differ-len.is, way.if-differ-len-then-differ-len.is, dd, l4, lp) in
+          let pn : P2 ≡ part l 0 d =
+            ap (λ (r : RefValue (List ℕ)). r.now) way.prefix-is ∙ way.part-prefix-then-differ-len.ensures.value ∙ ap (part l 0) dd in
+          let sh : shorten p l ≡ part l 0 d = ap (λ c. cond c (part l 0 d) p) yes_d in
+          let cut : CharCut (characters_of l) d =
+            elim (diff_cut [] (characters_of l) (characters_of p) 0 (length l) refl) [
+              | inl e ↦ absurd (omega only (e, way.if-differ-len.is, dd, l4))
+              | inr c ↦ c
+            ] in
+          (ap is_utf8 pn ∙ cut_part_utf8 l d hl cut,
+            ap (λ m. shorten_all P2 (drop m A)) k1 ∙ ap (λ x. shorten_all x (drop (suc k) A)) (pn ∙ sym sh) ∙ step)
+      | inr way ↦
+          let no_d : (ltb d (length l) && ltb d (length p)) ≡ false =
+            elim way.not-then-differ-len.branch [
+              | inl w2 ↦ grind only (w2.if-differ-len.is, dd, l4)
+              | inr w2 ↦ grind only (w2.if-differ-len-then-differ-len.is, w2.len-then-differ-len.ensures.value, dd)
+            ] in
+          let pn : P2 ≡ p = ap (λ (r : RefValue (List ℕ)). r.now) way.prefix-is in
+          let sh : shorten p l ≡ p = ap (λ c. cond c (part l 0 d) p) no_d in
+          (ap is_utf8 pn ∙ inv.0,
+            ap (λ m. shorten_all P2 (drop m A)) k1 ∙ ap (λ x. shorten_all x (drop (suc k) A)) (pn ∙ sym sh) ∙ step)
+    ]
+
+pub indentation-dedent-loop-k-3-init {𝓁} : indentation-dedent-loop-k-3-init-goal {𝓁}
+indentation-dedent-loop-k-3-init known =
+    let inv2 = known.loop-k-2.invariant in
+    let A = texts known.lines_of-all.result in
+    let k2 = known.loop-k-2.k in
+    let lA3 : known.len-3.result ≡ length A = known.len-3.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let nx : known.loop-k.next ≤ length A = known.loop-k.invariant.0 in
+    let cases : (known.loop-k.next < k2) ⊎ (k2 ≤ known.loop-k.next) = omega in
+    let kk : k2 ≡ length A =
+      elim cases [
+        | inl lt ↦ omega only (known.loop-k-2.is-between.1 lt, known.loop-k-2-test.is, lA3)
+        | inr ge ↦ omega only (ge, nx, known.loop-k-2-test.is, lA3)
+      ] in
+    let d : drop k2 A ≡ [] = drop_endl A k2 (omega only (kk)) in
+    (sym (ap (shorten_all known.loop-k-2.prefix.now) d) ∙ inv2.1,
+      known.new-out.ensures.value ∙ sym (ap (dedent_body (common A)) (take_zerol A)))
+
+pub indentation-dedent-as_text-then-starts_with-requires {𝓁} : indentation-dedent-as_text-then-starts_with-requires-goal {𝓁}
+indentation-dedent-as_text-then-starts_with-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let v = known.element-value.value in
+    all_get A known.loop-k-3.k v.now hA (texts_get known.lines_of-all.result known.loop-k-3.k v
+      (subst (λ d. get_elem? d known.loop-k-3.k ≡ some v) known.deref-line-3.ensures.value known.element-value.is))
+
+pub indentation-dedent-loop-k-3-preserved {𝓁} : indentation-dedent-loop-k-3-preserved-goal {𝓁}
+indentation-dedent-loop-k-3-preserved known =
+    let inv = known.loop-k-3.invariant in
+    let A = texts known.lines_of-all.result in
+    let c = common A in
+    let k = known.loop-k-3.k in
+    let v = known.element-value.value in
+    let l = v.now in
+    let g = texts_get known.lines_of-all.result k v
+      (subst (λ d. get_elem? d k ≡ some v) known.deref-line-3.ensures.value known.element-value.is) in
+    let k1 : (k + 1) % (address_space known.target) ≡ k + 1 =
+      ap (λ m. (k + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-k-3-test.is, known.len-5.range, known.wide_words.address_space) in
+    let sw : known.starts_with.result ≡ starts c l = known.starts_with.ensures.value ∙ ap (λ x. starts x l) inv.0 in
+    let tgt : dedent_body c (take ((k + 1) % (address_space known.target)) A) ≡ dedent_body c (take k A) ++ dedent_line c l =
+      ap (λ m. dedent_body c (take m A)) k1 ∙ ap (dedent_body c) (take_next A k g) ∙ body_snoc c (take k A) l in
+    let B = starts c l && ltb (lead (characters_of l)) (length l) in
+    let O = known.loop-k-3.out in
+    let mid : known.after-if-starts_with.out ≡ O ++ cond B (drop (length c) l) [] =
+      elim known.after-if-starts_with.branch [
+        | inl way ↦
+            let lw : way.leading_whitespace.result ≡ lead (characters_of l) =
+              way.leading_whitespace.ensures.value ∙ ap (λ x. lead (characters_of x)) way.as_text-then-starts_with.ensures.value in
+            let yes_b : B ≡ true =
+              grind only (sw, way.if-starts_with.is, way.if-leading_whitespace-len.is, lw, way.len-then-starts_with.ensures.value) in
+            let st : starts c l ≡ true = grind only (sw, way.if-starts_with.is) in
+            let pl : length c ≤ length l = grind only (st) in
+            let pt : way.part.result.now ≡ drop (length c) l =
+              way.part.ensures.value
+              ∙ ap (λ a. part l a way.len-then-leading_whitespace-len-2.result)
+                  (way.len-then-leading_whitespace-len.ensures.value ∙ ap length inv.0)
+              ∙ ap (part l (length c)) way.len-then-leading_whitespace-len-2.ensures.value
+              ∙ part_to_end l (length c) pl in
+            way.out-is ∙ way.push_all.ensures.value
+            ∙ ap (λ x. O ++ x) (pt ∙ sym (ap (λ b. cond b (drop (length c) l) []) yes_b))
+        | inr way ↦
+            let no_b : B ≡ false =
+              elim way.not-then-starts_with.branch [
+                | inl w2 ↦ grind only (sw, w2.if-starts_with.is)
+                | inr w2 ↦
+                    let lw2 : w2.leading_whitespace.result ≡ lead (characters_of l) =
+                      w2.leading_whitespace.ensures.value ∙ ap (λ x. lead (characters_of x)) w2.as_text-then-starts_with.ensures.value in
+                    grind only (w2.if-leading_whitespace-len.is, lw2, w2.len-then-starts_with.ensures.value)
+              ] in
+            way.out-is ∙ sym (append-nil O) ∙ sym (ap (λ b. O ++ cond b (drop (length c) l) []) no_b)
+      ] in
+    (inv.0,
+      known.push.ensures.value ∙ ap (λ x. x ++ (10 ∷ [])) (mid ∙ ap (λ o. o ++ cond B (drop (length c) l) []) inv.1)
+      ∙ append_assoc (dedent_body c (take k A)) (cond B (drop (length c) l) []) (10 ∷ []) ∙ sym tgt)
+
+pub indentation-dedent-to_string-requires {𝓁} : indentation-dedent-to_string-requires-goal {𝓁}
+indentation-dedent-to_string-requires known =
+    let t = known.as_bytes-text.result.now in
+    let ht : is_utf8 t ≡ true = ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8 in
+    let A = texts known.lines_of-all.result in
+    let hA : AllUtf8 A = subst AllUtf8 (sym known.lines_of-all.ensures.value) (lines_utf8 true t ht) in
+    let c = common A in
+    let inv3 = known.loop-k-3.invariant in
+    let lA5 : known.len-5.result ≡ length A = known.len-5.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let kk : known.loop-k-3.k ≡ length A = omega only (known.loop-k-3-test.is, known.loop-k-3.is-between, lA5) in
+    let O = known.loop-k-3.out in
+    let out_is : O ≡ dedent_body c A =
+      inv3.1 ∙ ap (λ m. dedent_body c (take m A)) kk ∙ ap (dedent_body c) (take-length A) in
+    let hc : is_utf8 c ≡ true = sym (ap is_utf8 inv3.0) ∙ known.loop-k-2.invariant.0 in
+    let hb : is_utf8 O ≡ true = ap is_utf8 out_is ∙ body_utf8 c A hc hA in
+    elim known.after-if-len-gt0.branch [
+      | inl way ↦
+          let n = length O in
+          let e = way.element-value.value in
+          let pos : 0 < n = omega only (way.if-len-gt0.is, known.len-6.ensures.value) in
+          let at0 : get_elem? O (way.len-then-len-gt0.result - 1) ≡ some e =
+            subst (λ d. get_elem? d (way.len-then-len-gt0.result - 1) ≡ some e) way.deref.ensures.value way.element-value.is in
+          let go : get_or O (n - 1) 0 ≡ e = last_get O way.len-then-len-gt0.result e way.len-then-len-gt0.ensures.value
+            (omega only (pos, way.len-then-len-gt0.ensures.value)) at0 in
+          let lt : n - 1 < n = omega only (pos) in
+          let split : O ≡ take (n - 1) O ++ (10 ∷ []) =
+            sym (take-length O) ∙ ap (λ m. take m O) (let q : n ≡ suc (n - 1) = omega only (pos) in q)
+            ∙ take_last O (n - 1) lt ∙ ap (λ x. take (n - 1) O ++ (x ∷ [])) (go ∙ way.if-deref-eq10.is) in
+          let tn : known.after-if-len-gt0.out ≡ take (n - 1) O =
+            way.out-is ∙ way.truncate.ensures.keeps ∙ ap (λ m. take m O) (way.end.is ∙ ap (λ x. x - 1) way.len-else-len-gt0.ensures.value) in
+          ap is_utf8 tn ∙ (split_ascii (take (n - 1) O) [] 10 omega (sym (ap is_utf8 split) ∙ hb)).0
+      | inr way ↦ ap is_utf8 way.out-is ∙ hb
+    ]
+
+pub indentation-dedent-returns {𝓁} : indentation-dedent-returns-goal {𝓁}
+indentation-dedent-returns known =
+    let s = known.args.s.now in
+    let t = known.as_bytes-text.result.now in
+    let ts : t ≡ s = known.as_bytes-text.ensures.same in
+    let A = texts known.lines_of-all.result in
+    let As : A ≡ lines_of true s = known.lines_of-all.ensures.value ∙ ap (lines_of true) ts in
+    let c = common A in
+    let inv3 = known.loop-k-3.invariant in
+    let lA5 : known.len-5.result ≡ length A = known.len-5.ensures.value ∙ sym (texts_len known.lines_of-all.result) in
+    let kk : known.loop-k-3.k ≡ length A = omega only (known.loop-k-3-test.is, known.loop-k-3.is-between, lA5) in
+    let O = known.loop-k-3.out in
+    let n = length O in
+    let out_is : O ≡ dedent_body c A =
+      inv3.1 ∙ ap (λ m. dedent_body c (take m A)) kk ∙ ap (dedent_body c) (take-length A) in
+    let C = ltb 0 n && eqb (get_or O (n - 1) 0) 10 && not (ends_nl t) in
+    let fin : known.after-if-len-gt0.out ≡ cond C (take (n - 1) O) O =
+      elim known.after-if-len-gt0.branch [
+        | inl way ↦
+            let e = way.element-value.value in
+            let pos : 0 < n = omega only (way.if-len-gt0.is, known.len-6.ensures.value) in
+            let at0 : get_elem? O (way.len-then-len-gt0.result - 1) ≡ some e =
+              subst (λ d. get_elem? d (way.len-then-len-gt0.result - 1) ≡ some e) way.deref.ensures.value way.element-value.is in
+            let go : get_or O (n - 1) 0 ≡ e = last_get O way.len-then-len-gt0.result e way.len-then-len-gt0.ensures.value
+              (omega only (pos, way.len-then-len-gt0.ensures.value)) at0 in
+            let en : ends_nl t ≡ false =
+              elim way.not-then-len-gt0-then-deref-eq10.branch [
+                | inl w3 ↦ grind only (w3.if-len-gt0-then-deref-eq10.is, way.len-then-deref-eq10.ensures.value)
+                | inr w3 ↦
+                    let gt : get_or t (length t - 1) 0 ≡ w3.element-text.value =
+                      last_get t w3.len-then-len-gt0-2.result w3.element-text.value w3.len-then-len-gt0-2.ensures.value
+                        (omega only (w3.if-len-gt0-then-deref-eq10.is, w3.len-then-len-gt0-2.ensures.value, way.len-then-deref-eq10.ensures.value))
+                        w3.element-text.is in
+                    grind only (gt, w3.if-text-eq10.is)
+              ] in
+            let yes_c : C ≡ true = grind only (pos, go, way.if-deref-eq10.is, en) in
+            let tn : known.after-if-len-gt0.out ≡ take (n - 1) O =
+              way.out-is ∙ way.truncate.ensures.keeps ∙ ap (λ m. take m O) (way.end.is ∙ ap (λ x. x - 1) way.len-else-len-gt0.ensures.value) in
+            tn ∙ sym (ap (λ b. cond b (take (n - 1) O) O) yes_c)
+        | inr way ↦
+            let no_c : C ≡ false =
+              elim way.not-then-len-gt0.branch [
+                | inl w2 ↦ grind only (w2.if-len-gt0.is, known.len-6.ensures.value)
+                | inr w2s ↦
+                    elim w2s [
+                      | inl w2 ↦
+                          let at0 : get_elem? O (w2.len-then-len-gt0.result - 1) ≡ some w2.element-value.value =
+                            subst (λ d. get_elem? d (w2.len-then-len-gt0.result - 1) ≡ some w2.element-value.value)
+                              w2.deref.ensures.value w2.element-value.is in
+                          let go : get_or O (n - 1) 0 ≡ w2.element-value.value =
+                            last_get O w2.len-then-len-gt0.result w2.element-value.value w2.len-then-len-gt0.ensures.value
+                              (omega only (w2.if-len-gt0.is, known.len-6.ensures.value, w2.len-then-len-gt0.ensures.value)) at0 in
+                          grind only (go, w2.if-deref-eq10.is)
+                      | inr w2 ↦
+                          let gt : get_or t (length t - 1) 0 ≡ w2.element-text.value =
+                            last_get t w2.len-then-len-gt0-2.result w2.element-text.value w2.len-then-len-gt0-2.ensures.value
+                              (omega only (w2.if-len-gt0-then-deref-eq10.is, w2.len-then-len-gt0-2.ensures.value, w2.len-then-deref-eq10.ensures.value))
+                              w2.element-text.is in
+                          let en : ends_nl t ≡ true =
+                            grind only (gt, w2.if-text-eq10.is, w2.if-len-gt0-then-deref-eq10.is, w2.len-then-deref-eq10.ensures.value) in
+                          grind only (en)
+                    ]
+              ] in
+            way.out-is ∙ sym (ap (λ b. cond b (take (n - 1) O) O) no_c)
+      ] in
+    known.to_string.ensures.value ∙ fin
+    ∙ ap (λ o. dedent_end o t) out_is
+    ∙ ap (λ x. dedent_end (dedent_body (common x) x) t) As
+    ∙ ap (λ y. dedent_end (dedent_body (common (lines_of true s)) (lines_of true s)) y) ts

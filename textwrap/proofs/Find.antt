@@ -1,0 +1,87 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `find_words` cuts a UTF-8 line only where characters start.
+from RattleGenerated.Prelude use ThisTarget
+mod Find ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Text.Str use IsBoundary, address_space, is_utf8
+from Rattle.textwrap.crate.needs use words-find_words-loop-i-preserved-goal, words-find_words-returns-clause-cuts-goal
+from Rattle.textwrap.crate.proofs.Cuts use after_byte, at_end, cut_snoc, word_end_cut
+from Rattle.textwrap.crate.proofs.Words use covers_snoc
+from Rattle.textwrap.specs use Covers, Cut, Spaces
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub words-find_words-loop-i-preserved {𝓁} : words-find_words-loop-i-preserved-goal {𝓁}
+words-find_words-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let line = known.args.line.now in
+    let i = known.loop-i.i in
+    let short : i < length line = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let next : (i + 1) % (2 ^ 64) ≡ i + 1 = omega only (short, known.ranges.line-length, known.wide_words.address_space) in
+    let i1 : (i + 1) % (address_space known.target) ≡ i + 1 =
+      ap (λ m. (i + 1) % m) known.wide_words.address_space ∙ next in
+    let here : get_or line i 0 ≡ known.element-line.value =
+      grind only (known.element-line.is, get_elem?-eq-get_or line 0 {n = i} short) in
+    let spaced : known.space.result ≡ true → (0 < (i + 1) % (address_space known.target))
+        × (get_or line ((i + 1) % (address_space known.target) - 1) 0 ≡ 32) =
+      λ h. (omega only (i1), grind only (i1, here, h, known.space.is)) in
+    elim known.after-if-in_whitespace.branch [
+      | inl way ↦
+          let wf = way.word_from.result in
+          let ens = way.word_from.ensures.value in
+          let out_is = way.out-is ∙ way.push.ensures.value in
+          let ws = way.if-in_whitespace.is in
+          let before = inv.2 ws in
+          let cov : Covers line 0 (known.loop-i.out ++ (wf ∷ [])) wf.end =
+            covers_snoc line 0 known.loop-i.out known.loop-i.start wf inv.0 ens.0
+              (subst (λ s. s ≤ wf.word_end) (sym ens.0) ens.2)
+              (subst (λ n. wf.word_end ≤ n) (sym ens.1) ens.3)
+              (subst (Spaces line wf.word_end) (sym ens.1) ens.4) in
+          let end_i : wf.end ≡ known.after-if-in_whitespace.start = ens.1 ∙ sym way.start-is in
+          (subst (λ o. Covers line 0 o known.after-if-in_whitespace.start) (sym out_is)
+             (subst (Covers line 0 (known.loop-i.out ++ (wf ∷ []))) end_i cov),
+           omega only (way.start-is, i1),
+           spaced,
+           λ u.
+             let at_i : IsBoundary line i =
+               after_byte line i u before.0 (omega only short) (omega only before.1) in
+             let at_end : IsBoundary line wf.end = subst (IsBoundary line) (sym ens.1) at_i in
+             let cut = cut_snoc line known.loop-i.out wf (inv.3 u).0
+               (subst (IsBoundary line) (sym ens.0) (inv.3 u).1)
+               (word_end_cut line wf.word_end i ens.3 ens.4 at_i) at_end in
+             (subst (Cut line) (sym out_is) cut, subst (IsBoundary line) (sym way.start-is) at_i))
+      | inr way ↦
+          (subst (λ o. Covers line 0 o known.after-if-in_whitespace.start) (sym way.out-is)
+             (subst (Covers line 0 known.loop-i.out) (sym way.start-is) inv.0),
+           omega only (way.start-is, i1, inv.1),
+           spaced,
+           λ u. (subst (Cut line) (sym way.out-is) (inv.3 u).0,
+                 subst (IsBoundary line) (sym way.start-is) (inv.3 u).1))
+    ]
+
+pub words-find_words-returns-clause-cuts {𝓁} : words-find_words-returns-clause-cuts-goal {𝓁}
+words-find_words-returns-clause-cuts known u =
+    let inv = known.loop-i.invariant in
+    let line = known.args.line.now in
+    elim known.if-start-len.branch [
+      | inl way ↦
+          let wf = way.word_from-then-start-len.result in
+          let ens = way.word_from-then-start-len.ensures.value in
+          let out_is = way.out-is ∙ way.push-then-start-len.ensures.value in
+          let at_len : IsBoundary line way.len-then-start-len.result =
+            subst (IsBoundary line) (sym way.len-then-start-len.ensures.value) (at_end line) in
+          let at_e : IsBoundary line wf.end = subst (IsBoundary line) (sym ens.1) at_len in
+          subst (Cut line) (sym out_is)
+            (cut_snoc line known.loop-i.out wf (inv.3 u).0
+              (subst (IsBoundary line) (sym ens.0) (inv.3 u).1)
+              (word_end_cut line wf.word_end way.len-then-start-len.result ens.3 ens.4 at_len) at_e)
+      | inr way ↦ subst (Cut line) (sym way.out-is) (inv.3 u).0
+    ]

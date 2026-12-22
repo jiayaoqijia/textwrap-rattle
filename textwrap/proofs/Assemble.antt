@@ -1,0 +1,161 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The lines of one line of the text.
+from RattleGenerated.Prelude use ThisTarget
+mod Assemble ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Text.Str use address_space
+from Rattle.textwrap.crate.needs use wrap-push_lines-loop-k-preserved-goal, wrap-wrap_line-returns-then-len-eq0-goal
+from Rattle.textwrap.crate.needs use wrap-wrap_first_fit-returns-clause-fit-goal, wrap-wrap_line-returns-goal
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.textwrap.specs use AllFit, display_width, first_fit, sizes_of
+from Rattle.textwrap.crate.proofs.Fit use first_fit_fits
+from Rattle.textwrap.crate.proofs.Lines use length_upto
+from Rattle.textwrap.specs use Trimmed, Wrapped, line_at, lines_upto, part, short
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub wrap-push_lines-loop-k-preserved {𝓁} : wrap-push_lines-loop-k-preserved-goal {𝓁}
+wrap-push_lines-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let line = known.args.line.now in
+    let words = known.args.words.now in
+    let starts = known.args.starts.now in
+    let keep = known.args.keep in
+    let first = known.args.first.now in
+    let rest = known.args.rest.now in
+    let old = known.args.lines.old in
+    let k = known.loop-k.k in
+    let len_is : known.len-2.result ≡ length old + k =
+      known.len-2.ensures.value ∙ ap length inv ∙ length_upto line words starts keep first rest old k in
+    let ind : known.if-len-eq0.indent.now ≡ cond (eqb (length old + k) 0) first rest =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let e : eqb (length old + k) 0 ≡ true = grind only (way.if-len-eq0.is, len_is) in
+            ap (λ r. r.now) way.indent-is ∙ sym (ap (λ b. cond b first rest) e)
+        | inr way ↦
+            let e : eqb (length old + k) 0 ≡ false = grind only (way.if-len-eq0.is, len_is) in
+            ap (λ r. r.now) way.indent-is ∙ sym (ap (λ b. cond b first rest) e)
+      ] in
+    let k1 : (k + 1) % (address_space known.target) ≡ suc k =
+      ap (λ m. (k + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-k-test.is, known.len.range, known.wide_words.address_space) in
+    known.push.ensures.value
+    ∙ ap (λ l. l ++ (known.line_at.result ∷ [])) inv
+    ∙ ap (λ v. lines_upto line words starts keep first rest old k ++ (v ∷ []))
+        (known.line_at.ensures.value ∙ ap (λ i. line_at line words starts keep i k) ind)
+    ∙ ap (lines_upto line words starts keep first rest old) (sym k1)
+
+pub wrap-wrap_line-returns-then-len-eq0 {𝓁} : wrap-wrap_line-returns-then-len-eq0-goal {𝓁}
+wrap-wrap_line-returns-then-len-eq0 known =
+    let line = known.args.line.now in
+    let o = known.args.options.now in
+    let first = o.initial_indent in
+    let rest = o.subsequent_indent in
+    let old = known.args.lines.old in
+    let keep = o.preserve_trailing_space in
+    let e = known.trimmed_end-end.result in
+    let P = part line 0 e in
+    let ind : known.if-len-eq0.indent.now ≡ cond (eqb (length old) 0) first rest =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let b : eqb (length old) 0 ≡ true = grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            ap (λ r. r.now) way.indent-is ∙ known.as_bytes-first_indent.ensures.same
+              ∙ sym (ap (λ x. cond x first rest) b)
+        | inr way ↦
+            let b : eqb (length old) 0 ≡ false = grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            ap (λ r. r.now) way.indent-is ∙ known.as_bytes-rest_indent.ensures.same
+              ∙ sym (ap (λ x. cond x first rest) b)
+      ] in
+    let a1 : ltb (length line) o.width ≡ true = grind only (known.if-len-width.is, known.len-2.ensures.value) in
+    let a2 : eqb (length (cond (eqb (length old) 0) first rest)) 0 ≡ true =
+      grind only (known.if-len-eq0-then-len-width.is, known.len-then-len-width.ensures.value, ap length ind) in
+    let is_short : short line o.width first rest old ≡ true = λ i. a1 i && a2 i in
+    let out_is : known.if-preserve_trailing_space.out ≡ cond keep line P =
+      elim known.if-preserve_trailing_space.branch [
+        | inl way ↦
+            way.out-is ∙ way.push_all.ensures.value ∙ ap (λ x. x ++ line) known.new-out.ensures.value
+            ∙ sym (ap (λ x. cond x line P) way.if-preserve_trailing_space.is)
+        | inr way ↦
+            way.out-is ∙ way.push_all-else-preserve_trailing_space.ensures.value
+            ∙ ap (λ x. x ++ way.part.result.now) known.new-out.ensures.value ∙ way.part.ensures.value
+            ∙ sym (ap (λ x. cond x line P) way.if-preserve_trailing_space.is)
+      ] in
+    inl (is_short, e, known.trimmed_end-end.ensures.value,
+      known.push.ensures.value ∙ ap (λ x. old ++ (x ∷ [])) out_is)
+
+pub wrap-wrap_first_fit-returns-clause-fit {𝓁} : wrap-wrap_first_fit-returns-clause-fit-goal {𝓁}
+wrap-wrap_first_fit-returns-clause-fit known = first_fit_fits known.args.first known.args.rest known.args.sizes.now
+
+pub wrap-wrap_line-returns {𝓁} : wrap-wrap_line-returns-goal {𝓁}
+wrap-wrap_line-returns known =
+    let line = known.args.line.now in
+    let o = known.args.options.now in
+    let first = o.initial_indent in
+    let rest = o.subsequent_indent in
+    let old = known.args.lines.old in
+    let keep = o.preserve_trailing_space in
+    let words = known.line_words-words.result in
+    let I = cond (eqb (length old) 0) first rest in
+    let ind : known.if-len-eq0.indent.now ≡ I =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let b : eqb (length old) 0 ≡ true = grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            ap (λ r. r.now) way.indent-is ∙ known.as_bytes-first_indent.ensures.same
+              ∙ sym (ap (λ x. cond x first rest) b)
+        | inr way ↦
+            let b : eqb (length old) 0 ≡ false = grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            ap (λ r. r.now) way.indent-is ∙ known.as_bytes-rest_indent.ensures.same
+              ∙ sym (ap (λ x. cond x first rest) b)
+      ] in
+    let not_short : short line o.width first rest old ≡ false =
+      elim known.not-then-len-width.branch [
+        | inl way ↦
+            let b : ltb (length line) o.width ≡ false =
+              grind only (way.if-len-width.is, known.len-2.ensures.value) in
+            ap (λ x. x && eqb (length I) 0) b
+        | inr way ↦
+            let a1 : ltb (length line) o.width ≡ true =
+              grind only (way.if-len-width.is, known.len-2.ensures.value) in
+            let a2 : eqb (length I) 0 ≡ false =
+              grind only (way.if-len-eq0-then-len-width.is, way.len-then-len-width.ensures.value, ap length ind) in
+            ap (λ x. x && eqb (length I) 0) a1 ∙ a2
+      ] in
+    let A = o.width - display_width (characters_of first) in
+    let R = o.width - display_width (characters_of rest) in
+    let sA = known.saturating_sub-first_width.result in
+    let sR = known.saturating_sub-rest_width.result in
+    let s2 = known.as_slice-2.result.now in
+    let eA : sA ≡ A =
+      known.saturating_sub-first_width.ensures.value
+      ∙ ap (λ d. o.width - d) (known.display_width.ensures.value
+          ∙ ap (λ t. display_width (characters_of t)) known.as_str.ensures.value) in
+    let eR : sR ≡ R =
+      known.saturating_sub-rest_width.ensures.value
+      ∙ ap (λ d. o.width - d) (known.display_width-2.ensures.value
+          ∙ ap (λ t. display_width (characters_of t)) known.as_str-2.ensures.value) in
+    let eS : s2 ≡ sizes_of words =
+      known.as_slice-2.ensures.value ∙ known.sizes_of-sizes.ensures.value ∙ ap sizes_of known.as_slice.ensures.value in
+    let FF = first_fit A R (sizes_of words) in
+    let eF : known.as_slice-4.result.now ≡ FF =
+      known.as_slice-4.ensures.value ∙ known.wrap_first_fit-starts.ensures.value
+      ∙ ap (λ a. first_fit a sR s2) eA ∙ ap (λ r. first_fit A r s2) eR ∙ ap (first_fit A R) eS in
+    let S4 = known.as_slice-4.result.now in
+    let F0 = known.as_bytes-first_indent.result.now in
+    let R0 = known.as_bytes-rest_indent.result.now in
+    let after =
+      known.push_lines.ensures.value
+      ∙ ap (λ w. lines_upto line w S4 keep F0 R0 old (length S4)) known.as_slice-3.ensures.value
+      ∙ ap (λ s. lines_upto line words s keep F0 R0 old (length s)) eF
+      ∙ ap (λ f. lines_upto line words FF keep f R0 old (length FF)) known.as_bytes-first_indent.ensures.same
+      ∙ ap (λ r. lines_upto line words FF keep first r old (length FF)) known.as_bytes-rest_indent.ensures.same in
+    let fit0 = known.wrap_first_fit-starts.ensures.fit in
+    let fit : AllFit A R (sizes_of words) =
+      subst (AllFit A R) eS (subst (λ r. AllFit A r s2) eR (subst (λ a. AllFit a sR s2) eA fit0)) in
+    inr (not_short, words, known.line_words-words.ensures.covers, known.line_words-words.ensures.cuts, after, fit)

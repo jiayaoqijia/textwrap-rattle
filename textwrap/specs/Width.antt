@@ -1,0 +1,38 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The width of a text in columns, as `display_width` of the crate counts it: each character that is not part of an
+-- ANSI escape sequence adds its width, which is that of `unicode-width`, and 0 for a control character.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.textwrap.specs.Wrap use sat_add
+from Rattle.unicode_width.specs use char_width
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+
+-- The columns of one character.
+abbrev pub char_columns : ℕ → ℕ
+char_columns c = elim (char_width false c) [ none ↦ 0 | some w ↦ w ]
+
+-- The states of an escape sequence: 0 outside one, 1 after ESC, 2 in `ESC [`, 3 in `ESC ]` and 4 after an ESC in
+-- `ESC ]`. `ESC [` ends at a character from `@` to `~`, `ESC ]` at BEL or at `ESC \`, and after ESC the next
+-- character belongs to the sequence whatever it is. The step gives the next state, and whether the character shows.
+abbrev pub ansi_step : (state c : ℕ) → ℕ × Bool
+ansi_step state c =
+    cond (eqb state 0) (cond (eqb c 0x1b) (1, false) (0, true))
+      (cond (eqb state 1) (cond (eqb c 0x5b) (2, false) (cond (eqb c 0x5d) (3, false) (0, false)))
+        (cond (eqb state 2) (cond (leb 0x40 c && leb c 0x7e) (0, false) (2, false))
+          (cond (eqb c 7 || (eqb state 4 && eqb c 0x5c)) (0, false)
+            (cond (eqb c 0x1b) (4, false) (3, false)))))
+
+-- The width after the characters, from a state and a width so far.
+abbrev pub columns : (state width : ℕ) → List ℕ → ℕ
+columns state width [] = width
+columns state width (c ∷ rest) =
+    columns (ansi_step state c).0 (cond (ansi_step state c).1 (sat_add width (char_columns c)) width) rest
+
+-- The width of a text given by its characters.
+abbrev pub display_width : List ℕ → ℕ
+display_width characters = columns 0 0 characters

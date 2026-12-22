@@ -1,0 +1,207 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Cutting a text at each `\n`.
+from RattleGenerated.Prelude use ThisTarget
+mod NlSplit ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Str use address_space
+from Rattle.textwrap.crate.needs use
+    indentation-lines_of-loop-k-preserved-goal, indentation-lines_of-returns-goal,
+    indentation-split_pieces-loop-i-preserved-goal, indentation-split_pieces-returns-goal
+from Rattle.textwrap.crate.proofs.Lines use texts_snoc
+from Rattle.textwrap.specs use fix_cr, lines_of, nl_go, nl_split, part, strip_cr, texts
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-append_of_le, get_elem?, length, length-take_of_le, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌, append-nil
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.textwrap.crate.proofs.Utf8 use bool_cases
+
+pub drop_at : (i : ℕ) (l : List ℕ) (x : ℕ) → get_elem? l i ≡ some x → drop i l ≡ x ∷ drop (suc i) l
+unfolding drop get_elem?
+drop_at zero [] x h = absurd (cc only (h))
+drop_at zero (y ∷ l) x h = ap (λ v. v ∷ l) (cc only (h))
+drop_at (suc i) [] x h = absurd (cc only (h))
+drop_at (suc i) (y ∷ l) x h = drop_at i l x h
+
+pub get_lt : (i : ℕ) (l : List ℕ) (x : ℕ) → get_elem? l i ≡ some x → i < length l
+unfolding get_elem? length
+get_lt zero [] x h = absurd (cc only (h))
+get_lt zero (y ∷ l) x h = omega
+get_lt (suc i) [] x h = absurd (cc only (h))
+get_lt (suc i) (y ∷ l) x h = omega only (get_lt i l x h)
+
+pub texts_len : (xs : List (RefValue (List ℕ))) → length (texts xs) ≡ length xs
+unfolding length
+texts_len [] = refl
+texts_len (x ∷ xs) = ap suc (texts_len xs)
+
+pub drop_end : (l : List ℕ) (i : ℕ) → length l ≤ i → drop i l ≡ []
+drop_end l i h = grind (lengths, h)
+
+pub part_empty : (t : List ℕ) (a : ℕ) → part t a a ≡ []
+part_empty t a = grind (lengths)
+
+pub part_snoc : (t : List ℕ) (a i b : ℕ) → a ≤ i → get_elem? t i ≡ some b → part t a (suc i) ≡ part t a i ++ (b ∷ [])
+part_snoc t a i b le found =
+    let lt : i < length t = get_lt i t b found in
+    let tn : take (suc i) t ≡ take i t ++ (b ∷ []) =
+      ap (λ m. take m t) (let q : suc i ≡ i + 1 = omega in q) ∙ take_next t i found in
+    let la : a ≤ length (take i t) = omega only (le, length-take_of_le i t (omega only (lt))) in
+    let p1 : part t a (suc i) ≡ drop a (take (suc i) t) = grind (lengths, le, lt) in
+    let p0 : part t a i ≡ drop a (take i t) = grind (lengths, le, lt) in
+    p1 ∙ ap (drop a) tn ∙ drop-append_of_le a (take i t) (b ∷ []) la ∙ ap (λ x. x ++ (b ∷ [])) (sym p0)
+
+pub texts_get : (xs : List (RefValue (List ℕ))) (k : ℕ) (v : RefValue (List ℕ)) → get_elem? xs k ≡ some v
+    → get_elem? (texts xs) k ≡ some v.now
+unfolding get_elem?
+texts_get [] k v h = absurd (cc only (h))
+texts_get (x ∷ xs) zero v h = ap some (ap (λ (r : RefValue (List ℕ)). r.now) (cc only (h)))
+texts_get (x ∷ xs) (suc k) v h = texts_get xs k v h
+
+pub map_snoc : (f : List ℕ → List ℕ) (xs : List (List ℕ)) (y : List ℕ) → map f (xs ++ (y ∷ [])) ≡ map f xs ++ (f y ∷ [])
+map_snoc f [] y = refl
+map_snoc f (x ∷ xs) y = ap (λ r. f x ∷ r) (map_snoc f xs y)
+
+pub take_front2 : (p : List (List ℕ)) (x : List (List ℕ)) → take (length p) (p ++ x) ≡ p
+unfolding take length
+take_front2 [] _ = refl
+take_front2 (b ∷ p) x = ap (λ r. b ∷ r) (take_front2 p x)
+
+pub get_last : (p : List (List ℕ)) (y : List ℕ) → get_elem? (p ++ (y ∷ [])) (length p) ≡ some y
+unfolding get_elem? length
+get_last [] _ = refl
+get_last (_ ∷ p) y = get_last p y
+
+pub indentation-split_pieces-loop-i-preserved {𝓁} : indentation-split_pieces-loop-i-preserved-goal {𝓁}
+indentation-split_pieces-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let t = known.args.text.now in
+    let i = known.loop-i.i in
+    let st = known.loop-i.start in
+    let b = known.element-text.value in
+    let k1 : (i + 1) % (address_space known.target) ≡ suc i =
+      ap (λ m. (i + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-i-test.is, known.len.range, known.wide_words.address_space) in
+    let at : drop i t ≡ b ∷ drop (suc i) t = drop_at i t b known.element-text.is in
+    let cur = part t st i in
+    let done = texts known.loop-i.out in
+    let whole : nl_go done cur (b ∷ drop (suc i) t) ≡ nl_split t = sym (ap (nl_go done cur) at) ∙ inv.1 in
+    elim known.if-text-eq10.branch [
+      | inl way ↦
+          let nl : eqb b 10 ≡ true = grind only (way.if-text-eq10.is) in
+          let out_t : texts known.if-text-eq10.out ≡ done ++ (cur ∷ []) =
+            ap texts (way.out-is ∙ way.push.ensures.value) ∙ texts_snoc known.loop-i.out way.part.result
+            ∙ ap (λ p. done ++ (p ∷ [])) way.part.ensures.value in
+          let s1 : known.if-text-eq10.start ≡ suc i = way.start-is ∙ way.start.is ∙ omega in
+          (omega only (s1, k1),
+            ap (λ o. nl_go o (part t known.if-text-eq10.start ((i + 1) % (address_space known.target)))
+                (drop ((i + 1) % (address_space known.target)) t)) out_t
+            ∙ ap (λ m. nl_go (done ++ (cur ∷ [])) (part t known.if-text-eq10.start m) (drop m t)) k1
+            ∙ ap (λ s. nl_go (done ++ (cur ∷ [])) (part t s (suc i)) (drop (suc i) t)) s1
+            ∙ ap (λ c. nl_go (done ++ (cur ∷ [])) c (drop (suc i) t)) (part_empty t (suc i))
+            ∙ sym (ap (λ x. cond x (nl_go (done ++ (cur ∷ [])) [] (drop (suc i) t)) (nl_go done (cur ++ (b ∷ [])) (drop (suc i) t))) nl)
+            ∙ whole)
+      | inr way ↦
+          let other : eqb b 10 ≡ false = grind only (way.if-text-eq10.is) in
+          let ps : part t st (suc i) ≡ cur ++ (b ∷ []) = part_snoc t st i b inv.0 known.element-text.is in
+          (omega only (inv.0, way.start-is, k1),
+            ap (λ o. nl_go (texts o) (part t known.if-text-eq10.start ((i + 1) % (address_space known.target)))
+                (drop ((i + 1) % (address_space known.target)) t)) way.out-is
+            ∙ ap (λ m. nl_go done (part t known.if-text-eq10.start m) (drop m t)) k1
+            ∙ ap (λ s. nl_go done (part t s (suc i)) (drop (suc i) t)) way.start-is
+            ∙ ap (λ c. nl_go done c (drop (suc i) t)) ps
+            ∙ sym (ap (λ x. cond x (nl_go (done ++ (cur ∷ [])) [] (drop (suc i) t)) (nl_go done (cur ++ (b ∷ [])) (drop (suc i) t))) other)
+            ∙ whole)
+    ]
+
+pub indentation-split_pieces-returns {𝓁} : indentation-split_pieces-returns-goal {𝓁}
+indentation-split_pieces-returns known =
+    let inv = known.loop-i.invariant in
+    let t = known.args.text.now in
+    let i = known.loop-i.i in
+    let st = known.loop-i.start in
+    let same : i ≡ length t = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value) in
+    let gone : drop i t ≡ [] = drop_end t i (omega only (same)) in
+    let fin : (texts known.loop-i.out, part t st i) ≡ nl_split t = sym (ap (nl_go (texts known.loop-i.out) (part t st i)) gone) ∙ inv.1 in
+    let last : known.part-2.result.now ≡ part t st i =
+      known.part-2.ensures.value ∙ ap (part t st) (known.len-2.ensures.value ∙ sym same) in
+    ap texts known.push-2.ensures.value ∙ texts_snoc known.loop-i.out known.part-2.result
+    ∙ ap (λ p. texts known.loop-i.out ++ (p ∷ [])) last
+    ∙ ap (λ p. p.0 ++ (p.1 ∷ [])) fin
+
+pub indentation-lines_of-loop-k-preserved {𝓁} : indentation-lines_of-loop-k-preserved-goal {𝓁}
+indentation-lines_of-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let P = texts known.split_pieces-pieces.result in
+    let f = fix_cr known.args.strip in
+    let k1 : (k + 1) % (address_space known.target) ≡ k + 1 =
+      ap (λ m. (k + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-k-test.is, known.last.range, known.wide_words.address_space) in
+    elim known.if-strip.branch [
+      | inl way ↦
+          let v = way.element-value.value in
+          let g : get_elem? P k ≡ some v.now =
+            texts_get known.split_pieces-pieces.result k v (subst (λ l. get_elem? l k ≡ some v) way.deref.ensures.value way.element-value.is) in
+          let fv : f v.now ≡ strip_cr v.now = ap (λ s. cond s (strip_cr v.now) v.now) way.if-strip.is in
+          ap texts (way.out-is ∙ way.push.ensures.value) ∙ texts_snoc known.loop-k.out way.strip_cr.result
+          ∙ ap (λ o. o ++ (way.strip_cr.result.now ∷ [])) inv
+          ∙ ap (λ x. map f (take k P) ++ (x ∷ [])) (way.strip_cr.ensures.value ∙ sym fv)
+          ∙ sym (map_snoc f (take k P) v.now)
+          ∙ ap (map f) (sym (take_next P k g)) ∙ ap (λ m. map f (take m P)) (sym k1)
+      | inr way ↦
+          let v = way.element-value.value in
+          let g : get_elem? P k ≡ some v.now =
+            texts_get known.split_pieces-pieces.result k v (subst (λ l. get_elem? l k ≡ some v) way.deref-else-strip.ensures.value way.element-value.is) in
+          let fv : f v.now ≡ v.now = ap (λ s. cond s (strip_cr v.now) v.now) way.if-strip.is in
+          ap texts (way.out-is ∙ way.push-else-strip.ensures.value) ∙ texts_snoc known.loop-k.out v
+          ∙ ap (λ o. o ++ (v.now ∷ [])) inv
+          ∙ ap (λ x. map f (take k P) ++ (x ∷ [])) (sym fv)
+          ∙ sym (map_snoc f (take k P) v.now)
+          ∙ ap (map f) (sym (take_next P k g)) ∙ ap (λ m. map f (take m P)) (sym k1)
+    ]
+
+pub indentation-lines_of-returns {𝓁} : indentation-lines_of-returns-goal {𝓁}
+indentation-lines_of-returns known =
+    let inv = known.loop-k.invariant in
+    let t = known.args.text.now in
+    let D = (nl_split t).0 in
+    let L = (nl_split t).1 in
+    let f = fix_cr known.args.strip in
+    let P = texts known.split_pieces-pieces.result in
+    let pe : P ≡ D ++ (L ∷ []) = known.split_pieces-pieces.ensures.value in
+    let lp : length P ≡ length known.split_pieces-pieces.result = texts_len known.split_pieces-pieces.result in
+    let kis : known.loop-k.k ≡ length D =
+      let lpd : length P ≡ length D + 1 = ap length pe ∙ grind (lengths) in
+      omega only (known.loop-k-test.is, known.loop-k.is-between, known.last.is, known.len.ensures.value, lp, lpd) in
+    let front : texts known.loop-k.out ≡ map f D =
+      inv ∙ ap (λ m. map f (take m P)) kis ∙ ap (λ l. map f (take (length D) l)) pe ∙ ap (map f) (take_front2 D (L ∷ [])) in
+    let v = known.element-value.value in
+    let lastv : v.now ≡ L =
+      let g = texts_get known.split_pieces-pieces.result known.last.result v
+        (subst (λ l. get_elem? l known.last.result ≡ some v) known.deref-2.ensures.value known.element-value.is) in
+      let lst : known.last.result ≡ length D = omega only (kis, known.loop-k-test.is, known.loop-k.is-between) in
+      let g2 : get_elem? (D ++ (L ∷ [])) (length D) ≡ some v.now =
+        subst (λ l. get_elem? l (length D) ≡ some v.now) pe (subst (λ m. get_elem? P m ≡ some v.now) lst g) in
+      cc only (g2, get_last D L) in
+    elim known.if-len-gt0.branch [
+      | inl way ↦
+          let v2 = way.element-value-2.value in
+          let same2 : v2 ≡ v = cc only (way.element-value-2.is, known.element-value.is, way.deref-then-len-gt0.ensures.value, known.deref-2.ensures.value) in
+          let ne : eqb (length L) 0 ≡ false = grind only (way.if-len-gt0.is, known.len-2.ensures.value, lastv) in
+          ap texts (way.out-is ∙ way.push-then-len-gt0.ensures.value) ∙ texts_snoc known.loop-k.out v2
+          ∙ ap (λ o. o ++ (v2.now ∷ [])) front ∙ ap (λ x. map f D ++ (x.now ∷ [])) same2
+          ∙ ap (λ x. map f D ++ (x ∷ [])) lastv
+          ∙ sym (ap (λ c. map f D ++ cond c [] (L ∷ [])) ne)
+      | inr way ↦
+          let z : eqb (length L) 0 ≡ true = grind only (way.if-len-gt0.is, known.len-2.ensures.value, lastv) in
+          ap texts way.out-is ∙ front ∙ sym (append-nil (map f D))
+          ∙ sym (ap (λ c. map f D ++ cond c [] (L ∷ [])) z)
+    ]

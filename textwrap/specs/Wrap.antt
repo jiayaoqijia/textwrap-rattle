@@ -1,0 +1,31 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How first fit puts words on lines. A word is given by its width and the width of the spaces after it. Widths stop
+-- at the largest number of a machine word, as the code's sums do.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub most : ℕ
+most = 0xffff_ffff_ffff_ffff
+
+abbrev pub sat_add : ℕ → ℕ → ℕ
+sat_add a b = cond (ltb (most - b) a) most (a + b)
+
+-- The starts of the lines after the current one. `idx` is the place of the next word, `start` that of the current
+-- line's first word, `width` the width of the current line so far, and `later` whether it is not the first line.
+abbrev pub fits : (first rest : ℕ) (sizes : List (ℕ × ℕ)) (idx start width : ℕ) (later : Bool) → List ℕ
+fits first rest [] idx start width later = []
+fits first rest ((w, s) ∷ more) idx start width later =
+    cond (ltb (cond later rest first) (sat_add width w) && ltb start idx)
+      (idx ∷ fits first rest more (suc idx) idx (sat_add 0 (sat_add w s)) true)
+      (fits first rest more (suc idx) start (sat_add width (sat_add w s)) later)
+
+-- The start of each line: the first at 0, then wherever a word doesn't fit on the line so far.
+abbrev pub first_fit : (first rest : ℕ) (sizes : List (ℕ × ℕ)) → List ℕ
+first_fit first rest sizes = 0 ∷ fits first rest sizes 0 0 0 false

@@ -1,0 +1,172 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loops that cut words into pieces keep the words covering the line, and in UTF-8 cut only where characters
+-- start.
+from RattleGenerated.Prelude use ThisTarget
+mod Pieces ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Text.Str use IsBoundary, address_space, is_utf8
+from Rattle.textwrap.crate.needs use
+    words-break_words-loop-w-preserved-goal, words-split_hyphens-loop-idx-preserved-goal,
+    words-split_hyphens-returns-goal, words-split_words-loop-w-preserved-goal,
+    words-break_apart-loop-at-preserved-goal, words-break_apart-returns-goal
+from Rattle.textwrap.crate.proofs.Cuts use after_byte, cut_snoc
+from Rattle.textwrap.crate.proofs.Steps use Outer, outer_step, spaces_empty, splits_one
+from Rattle.textwrap.crate.proofs.Words use covers_snoc
+from Rattle.textwrap.specs use Covers, Cut, Spaces, Splits
+from Rattle.textwrap.types use words-Word
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub words-split_words-loop-w-preserved {𝓁} : words-split_words-loop-w-preserved-goal {𝓁}
+words-split_words-loop-w-preserved known =
+    let t = known.args.line.now in
+    let x = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let it : known.loop-w.w-iterator ≡ (x ∷ new) = rw known.in-Some.is at known.next.ensures.value.lower in
+    let sp : Splits t x known.loop-w.out known.if-eq.out =
+      elim known.if-eq.branch [
+        | inl way ↦ subst (Splits t x known.loop-w.out) (sym way.out-is) way.split_hyphens.ensures.value
+        | inr way ↦ subst (Splits t x known.loop-w.out) (sym (way.out-is ∙ way.push.ensures.value))
+            (splits_one t x known.loop-w.out)
+      ] in
+    outer_step t known.args.words.now known.loop-w.out known.if-eq.out known.loop-w.w-iterator new x it
+      known.loop-w.invariant sp
+
+pub words-break_words-loop-w-preserved {𝓁} : words-break_words-loop-w-preserved-goal {𝓁}
+words-break_words-loop-w-preserved known =
+    let t = known.args.line.now in
+    let x = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let it : known.loop-w.w-iterator ≡ (x ∷ new) = rw known.in-Some.is at known.next.ensures.value.lower in
+    let sp : Splits t x known.loop-w.out known.if-width-line_width.out =
+      elim known.if-width-line_width.branch [
+        | inl way ↦ subst (Splits t x known.loop-w.out) (sym way.out-is) way.break_apart.ensures.value
+        | inr way ↦ subst (Splits t x known.loop-w.out) (sym (way.out-is ∙ way.push.ensures.value))
+            (splits_one t x known.loop-w.out)
+      ] in
+    outer_step t known.args.words.now known.loop-w.out known.if-width-line_width.out known.loop-w.w-iterator new x it
+      known.loop-w.invariant sp
+
+pub words-split_hyphens-loop-idx-preserved {𝓁} : words-split_hyphens-loop-idx-preserved-goal {𝓁}
+words-split_hyphens-loop-idx-preserved known =
+    let inv = known.loop-idx.invariant in
+    let t = known.args.line.now in
+    let w = known.args.w.now in
+    let idx = known.loop-idx.idx in
+    let prev = known.loop-idx.prev in
+    let i1 : (idx + 1) % (address_space known.target) ≡ idx + 1 =
+      ap (λ m. (idx + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-idx-test.is, known.ranges.w-word_end, known.wide_words.address_space) in
+    elim known.if-hyphen_at.branch [
+      | inl way ↦
+          let hy = known.hyphen_at.ensures.value way.if-hyphen_at.is in
+          let piece : words-Word = record { start = prev; word_end = idx + 1; end = idx + 1;
+            width = way.display_width_bytes.result; } in
+          let out_is : known.if-hyphen_at.out ≡ known.args.out.old ++ (inv.0 ++ (piece ∷ [])) =
+            way.out-is ∙ way.push.ensures.value ∙ ap (λ o. o ++ (piece ∷ [])) inv.1
+            ∙ append_assoc known.args.out.old inv.0 (piece ∷ []) in
+          let prev_is : known.if-hyphen_at.prev ≡ idx + 1 = way.prev-is ∙ way.prev.is in
+          let cov : Covers t w.start (inv.0 ++ (piece ∷ [])) (idx + 1) =
+            covers_snoc t w.start inv.0 prev piece inv.4 refl (omega only (inv.3)) (omega) (spaces_empty t (idx + 1)) in
+          let back : get_or t (idx + 1 - 1) 0 ≡ 45 = ap (λ k. get_or t k 0) (let q : idx + 1 - 1 ≡ idx = omega in q) ∙ hy.3 in
+          (inv.0 ++ (piece ∷ []), out_is, omega only (prev_is, inv.2, inv.3), omega only (prev_is, i1),
+            subst (Covers t w.start (inv.0 ++ (piece ∷ []))) (sym prev_is) cov,
+            λ u b.
+              let at : IsBoundary t (idx + 1) = after_byte t (idx + 1) u omega (omega only (hy.2)) (omega only (back)) in
+              let got = inv.5 u b in
+              (cut_snoc t inv.0 piece got.0 got.1 at at, subst (IsBoundary t) (sym prev_is) at))
+      | inr way ↦
+          (inv.0, way.out-is ∙ inv.1, omega only (way.prev-is, inv.2), omega only (way.prev-is, inv.3, i1),
+            subst (Covers t w.start inv.0) (sym way.prev-is) inv.4,
+            λ u b. let got = inv.5 u b in (got.0, subst (IsBoundary t) (sym way.prev-is) got.1))
+    ]
+
+pub words-split_hyphens-returns {𝓁} : words-split_hyphens-returns-goal {𝓁}
+words-split_hyphens-returns known =
+    let inv = known.loop-idx.invariant in
+    let t = known.args.line.now in
+    let w = known.args.w.now in
+    let prev = known.loop-idx.prev in
+    let piece : words-Word = record { start = prev; word_end = w.word_end; end = w.end;
+      width = known.display_width_bytes-2.result; } in
+    (inv.0 ++ (piece ∷ []),
+      known.push-2.ensures.value ∙ ap (λ o. o ++ (piece ∷ [])) inv.1 ∙ append_assoc known.args.out.old inv.0 (piece ∷ []),
+      λ a b sp.
+        let cases : (w.start < known.loop-idx.idx) ⊎ (known.loop-idx.idx ≤ w.start) = omega in
+        let le : prev ≤ w.word_end = elim cases [
+          | inl lt ↦ omega only (inv.3, known.loop-idx.is-between.1 lt)
+          | inr ge ↦ omega only (inv.2, inv.3, ge, a)
+        ] in
+        covers_snoc t w.start inv.0 prev piece inv.4 refl le b sp,
+      λ u bs bwe be. let got = inv.5 u bs in cut_snoc t inv.0 piece got.0 got.1 bwe be)
+
+pub words-break_apart-loop-at-preserved {𝓁} : words-break_apart-loop-at-preserved-goal {𝓁}
+words-break_apart-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let t = known.args.line.now in
+    let w = known.args.w.now in
+    let at = known.loop-at.at in
+    let offset = known.loop-at.offset in
+    let o = known.after-if-at-len in
+    let i1 : (at + 1) % (address_space known.target) ≡ at + 1 =
+      ap (λ m. (at + 1) % m) known.wide_words.address_space
+      ∙ omega only (known.loop-at-test.is, known.ranges.w-word_end, known.wide_words.address_space) in
+    let piece : words-Word = record { start = offset; word_end = at; end = at; width = known.loop-at.width; } in
+    let res : ((o.out ≡ known.loop-at.out ++ (piece ∷ [])) × (o.offset ≡ at) × IsBoundary t at)
+        ⊎ ((o.out ≡ known.loop-at.out) × (o.offset ≡ offset)) =
+      elim o.branch [
+        | inl way ↦
+            let bnd : IsBoundary t at =
+              (omega only (way.if-at-len.is, known.len.ensures.value),
+                λ byte _ e h.
+                  let same : byte ≡ way.element-line.value = cc only (e, way.element-line.is) in
+                  way.if-line-ne2.is (subst (λ b. b / (2 ^ 6) ≡ 2) same h)) in
+            elim way.if-shown.branch [
+              | inl w2 ↦ elim w2.after-if-width-gt0.branch [
+                  | inl w3 ↦ inl (way.out-is ∙ w2.out-is ∙ w3.out-is ∙ w3.push.ensures.value,
+                      way.offset-is ∙ w2.offset-is ∙ w3.offset-is, bnd)
+                  | inr w3 ↦ inr (way.out-is ∙ w2.out-is ∙ w3.out-is, way.offset-is ∙ w2.offset-is ∙ w3.offset-is)
+                ]
+              | inr w2 ↦ inr (way.out-is ∙ w2.out-is, way.offset-is ∙ w2.offset-is)
+            ]
+        | inr way ↦ inr (way.out-is, way.offset-is)
+      ] in
+    elim res [
+      | inl c ↦
+          let cov : Covers t w.start (inv.0 ++ (piece ∷ [])) at =
+            covers_snoc t w.start inv.0 offset piece inv.4 refl inv.3 (omega) (spaces_empty t at) in
+          (inv.0 ++ (piece ∷ []),
+            c.0 ∙ ap (λ l. l ++ (piece ∷ [])) inv.1 ∙ append_assoc known.args.out.old inv.0 (piece ∷ []),
+            omega only (c.1, inv.2, inv.3), omega only (c.1, i1),
+            subst (Covers t w.start (inv.0 ++ (piece ∷ []))) (sym c.1) cov,
+            λ b. let got = inv.5 b in (cut_snoc t inv.0 piece got.0 got.1 c.2 c.2, subst (IsBoundary t) (sym c.1) c.2))
+      | inr c ↦
+          (inv.0, c.0 ∙ inv.1, omega only (c.1, inv.2), omega only (c.1, inv.3, i1),
+            subst (Covers t w.start inv.0) (sym c.1) inv.4,
+            λ b. let got = inv.5 b in (got.0, subst (IsBoundary t) (sym c.1) got.1))
+    ]
+
+pub words-break_apart-returns {𝓁} : words-break_apart-returns-goal {𝓁}
+words-break_apart-returns known =
+    let inv = known.loop-at.invariant in
+    let t = known.args.line.now in
+    let w = known.args.w.now in
+    let offset = known.loop-at.offset in
+    let piece : words-Word = record { start = offset; word_end = w.word_end; end = w.end;
+      width = known.loop-at.width; } in
+    (inv.0 ++ (piece ∷ []),
+      known.push-2.ensures.value ∙ ap (λ o. o ++ (piece ∷ [])) inv.1 ∙ append_assoc known.args.out.old inv.0 (piece ∷ []),
+      λ a b sp.
+        let cases : (w.start < known.loop-at.at) ⊎ (known.loop-at.at ≤ w.start) = omega in
+        let le : offset ≤ w.word_end = elim cases [
+          | inl lt ↦ omega only (inv.3, known.loop-at.is-between.1 lt)
+          | inr ge ↦ omega only (inv.2, inv.3, ge, a)
+        ] in
+        covers_snoc t w.start inv.0 offset piece inv.4 refl le b sp,
+      λ _ bs bwe be. let got = inv.5 bs in cut_snoc t inv.0 piece got.0 got.1 bwe be)

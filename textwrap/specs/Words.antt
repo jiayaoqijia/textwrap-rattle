@@ -1,0 +1,37 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How words cover a line. A word is the part `start..word_end` of the line, followed by spaces up to `end`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.textwrap.types use words-Word
+from native.List use get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from std.Bool use true
+
+-- The bytes from `from` to `to` are spaces.
+abbrev pub Spaces : (text : List ℕ) (from to : ℕ) → Type 0
+Spaces text from to = (j : ℕ) → from ≤ j → j < to → get_or text j 0 ≡ 32
+
+-- The words follow each other from `from` to `to`, with nothing left out, and each has only spaces after it.
+abbrev pub Covers : (text : List ℕ) (from : ℕ) (words : List words-Word) (to : ℕ) → Type 0
+Covers text from [] to = from ≡ to
+Covers text from (w ∷ ws) to =
+    (w.start ≡ from) × (w.start ≤ w.word_end) × (w.word_end ≤ w.end) × Spaces text w.word_end w.end
+    × Covers text w.end ws to
+
+-- Each place of each word is where a character starts, or the end.
+abbrev pub Cut : (text : List ℕ) (words : List words-Word) → Type 0
+Cut text [] = Unit {0}
+Cut text (w ∷ ws) = IsBoundary text w.start × IsBoundary text w.word_end × IsBoundary text w.end × Cut text ws
+
+-- What `out` has after a word's pieces were added to it: the pieces cover the word, and in UTF-8 cut it where
+-- characters start, if the word itself is so.
+abbrev pub Splits : (text : List ℕ) (w : words-Word) (before after : List words-Word) → Type 0
+Splits text w before after =
+    (pieces : List words-Word) × (after ≡ before ++ pieces)
+    × (w.start ≤ w.word_end → w.word_end ≤ w.end → Spaces text w.word_end w.end → Covers text w.start pieces w.end)
+    × (is_utf8 text ≡ true → IsBoundary text w.start → IsBoundary text w.word_end → IsBoundary text w.end
+        → Cut text pieces)

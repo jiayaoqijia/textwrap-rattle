@@ -1,0 +1,69 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `split_lines` loses nothing: its pieces joined by the line ending are the text.
+from RattleGenerated.Prelude use ThisTarget
+mod Split ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.textwrap.crate.needs use wrap-split_lines-loop-_round-preserved-goal, wrap-split_lines-returns-goal
+from Rattle.textwrap.crate.proofs.Lines use part_is, split_step, take_all, texts_snoc
+from Rattle.textwrap.specs use join, part, texts
+from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub wrap-split_lines-loop-_round-preserved {𝓁} : wrap-split_lines-loop-_round-preserved-goal {𝓁}
+wrap-split_lines-loop-_round-preserved known =
+    let inv = known.loop-_round.invariant in
+    let t = known.args.text.now in
+    let e = known.args.ending.now in
+    let out = known.loop-_round.out in
+    let start = known.loop-_round.start in
+    let at = known.loop-_round.at in
+    elim known.if-at-len.branch [
+      | inl way ↦
+          let short : at < length t = omega only (way.if-at-len.is, known.len-2.ensures.value) in
+          elim way.if-ending_at.branch [
+            | inl way2 ↦
+                let found = way.ending_at.ensures.value way2.if-ending_at.is in
+                let le : way2.len-then-ending_at.result ≡ length e = way2.len-then-ending_at.ensures.value in
+                let at_is : known.if-at-len.at ≡ at + length e = way.at-is ∙ way2.at-is ∙ way2.at.is ∙ ap (λ n. at + n) le in
+                let start_is : known.if-at-len.start ≡ at + length e = way.start-is ∙ way2.start-is ∙ way2.at.is ∙ ap (λ n. at + n) le in
+                let out_is = way.out-is ∙ way2.out-is ∙ way2.push.ensures.value in
+                let step = split_step e t out way2.part.result start at inv.0 found.1 found.2 way2.part.ensures.value inv.2 in
+                (omega only (at_is, start_is), omega only (at_is, found.1),
+                  subst (λ o. join e (texts o ++ (drop known.if-at-len.start t ∷ [])) ≡ t) (sym out_is)
+                    (subst (λ s. join e (texts (out ++ (way2.part.result ∷ [])) ++ (drop s t ∷ [])) ≡ t) (sym start_is) step))
+            | inr way2 ↦
+                let at_is : known.if-at-len.at ≡ at + 1 = way.at-is ∙ way2.at-is ∙ way2.at.is in
+                let start_is : known.if-at-len.start ≡ start = way.start-is ∙ way2.start-is in
+                let out_is : known.if-at-len.out ≡ out = way.out-is ∙ way2.out-is in
+                (omega only (at_is, start_is, inv.0), omega only (at_is, short),
+                  subst (λ o. join e (texts o ++ (drop known.if-at-len.start t ∷ [])) ≡ t) (sym out_is)
+                    (subst (λ s. join e (texts out ++ (drop s t ∷ [])) ≡ t) (sym start_is) inv.2))
+          ]
+      | inr way ↦
+          (omega only (way.at-is, way.start-is, inv.0), omega only (way.at-is, inv.1),
+            subst (λ o. join e (texts o ++ (drop known.if-at-len.start t ∷ [])) ≡ t) (sym way.out-is)
+              (subst (λ s. join e (texts out ++ (drop s t ∷ [])) ≡ t) (sym way.start-is) inv.2))
+    ]
+
+pub wrap-split_lines-returns {𝓁} : wrap-split_lines-returns-goal {𝓁}
+wrap-split_lines-returns known =
+    let inv = known.loop-_round.invariant in
+    let t = known.args.text.now in
+    let e = known.args.ending.now in
+    let p = known.part-2.result in
+    let len_is : known.len-3.result ≡ length t = known.len-3.ensures.value in
+    let pis : p.now ≡ drop known.loop-_round.start t =
+      known.part-2.ensures.value
+      ∙ ap (part t known.loop-_round.start) len_is
+      ∙ part_is t known.loop-_round.start (length t) (omega only (inv.0, inv.1)) omega
+      ∙ ap (drop known.loop-_round.start) (take_all t) in
+    ap (λ o. join e (texts o)) known.push-2.ensures.value
+    ∙ ap (join e) (texts_snoc known.loop-_round.out p ∙ ap (λ q. texts known.loop-_round.out ++ (q ∷ [])) pis)
+    ∙ inv.2

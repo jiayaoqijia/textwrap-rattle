@@ -1,0 +1,303 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Words and their widths, as in `src/core.rs`, `src/word_separators.rs` and `src/word_splitters.rs` of the crate.
+//! A word is a part of a line, given by places in the line's bytes.
+
+use crate::options::WordSplitter;
+use std::str::first_char;
+use unicode_width::UnicodeWidthChar;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost { from native.List use get_or };
+
+/// A part of a line: the word in `start..word_end`, then the spaces after it up to `end`. `width` is the word's width
+/// in columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Word {
+    pub start: usize,
+    pub word_end: usize,
+    pub end: usize,
+    pub width: usize,
+}
+
+/// The bytes from `from` to `to`, or none if those are not places in the bytes in that order.
+pub(crate) fn part(bytes: &[u8], from: usize, to: usize) -> &[u8]
+    ensures { result.now ≡ specs.part bytes.now from to }
+{
+    if from <= to && to <= bytes.len() {
+        &bytes[from..to]
+    } else {
+        &bytes[0..0]
+    }
+}
+
+/// The character at `at` and the number of its bytes. A byte that begins no character counts as U+FFFD.
+pub(crate) fn char_at(bytes: &[u8], at: usize) -> (char, usize)
+    ensures { (1 ≤ result.1) × (result.1 ≤ 4) }
+{
+    match first_char(part(bytes, at, bytes.len())) {
+        Ok(c) => (c, c.len_utf8()),
+        Err(_) => ('\u{FFFD}', 1),
+    }
+}
+
+/// The character that ends at `end`, if one does.
+fn char_before(bytes: &[u8], end: usize) -> Option<char> {
+    if end == 0 {
+        return None;
+    }
+    if end > bytes.len() {
+        return None;
+    }
+    let mut start = end - 1;
+    for _round in 0..3 {
+        if start > 0 && (bytes[start] >> 6) == 2 {
+            start -= 1;
+        }
+    }
+    let (c, len) = char_at(bytes, start);
+    if start + len == end { Some(c) } else { None }
+}
+
+/// The width of a character, as the crate counts with its default feature `unicode-width`: what
+/// `UnicodeWidthChar::width` gives, and 0 for a control character.
+fn char_width(c: char) -> usize
+    ensures { result ≡ specs.char_columns c }
+{
+    match UnicodeWidthChar::width(c) {
+        Some(w) => w,
+        None => 0,
+    }
+}
+
+// The states of an ANSI escape sequence, which takes no columns: `ESC [` ends at a byte from `@` to `~`, and `ESC ]`
+// at BEL or `ESC \`. After `ESC`, the next character is part of the sequence whatever it is.
+const NORMAL: u8 = 0;
+const AFTER_ESC: u8 = 1;
+const CSI: u8 = 2;
+const OSC: u8 = 3;
+const OSC_ESC: u8 = 4;
+
+/// The state after a character, and whether the character takes columns.
+fn ansi_step(state: u8, c: char) -> (u8, bool)
+    ensures { result ≡ specs.ansi_step state c }
+{
+    let n = c as u32;
+    if state == NORMAL {
+        if n == 0x1b { (AFTER_ESC, false) } else { (NORMAL, true) }
+    } else if state == AFTER_ESC {
+        if c == '[' {
+            (CSI, false)
+        } else if c == ']' {
+            (OSC, false)
+        } else {
+            (NORMAL, false)
+        }
+    } else if state == CSI {
+        if 0x40 <= n && n <= 0x7e { (NORMAL, false) } else { (CSI, false) }
+    } else if n == 7 || (state == OSC_ESC && c == '\\') {
+        (NORMAL, false)
+    } else if n == 0x1b {
+        (OSC_ESC, false)
+    } else {
+        (OSC, false)
+    }
+}
+
+/// The largest number that a width can be; sums stop there.
+const MOST: usize = 0xffff_ffff_ffff_ffff;
+
+/// `a + b`, or the largest `usize` if that is more.
+pub(crate) fn add(a: usize, b: usize) -> usize
+    ensures { result ≡ specs.sat_add a b }
+{
+    if a > MOST - b { MOST } else { a + b }
+}
+
+/// The width of a text in columns, without its ANSI escape sequences.
+pub fn display_width(text: &str) -> usize
+    ensures { result ≡ specs.display_width (characters_of text.now) }
+{
+    let mut rest = text.chars();
+    let mut width: usize = 0;
+    let mut state: u8 = NORMAL;
+    'read: while let Some(c) = rest.next() {
+        let (next, shown) = ansi_step(state, c);
+        state = next;
+        if shown {
+            width = add(width, char_width(c));
+        }
+    }
+    width
+}
+
+/// The width of bytes in columns. For UTF-8 it is that of `display_width`. Other bytes have no contract: each byte
+/// that begins no character counts as U+FFFD.
+pub fn display_width_bytes(text: &[u8]) -> usize
+    ensures { IsUtf8 text.now → result ≡ specs.display_width (characters_of text.now) }
+{
+    match std::str::from_utf8(text) {
+        Ok(valid) => display_width(valid),
+        Err(_) => lossy_width(text),
+    }
+}
+
+fn lossy_width(text: &[u8]) -> usize {
+    let mut width = 0;
+    let mut state = NORMAL;
+    let mut at = 0;
+    for _round in 0..text.len() {
+        if at < text.len() {
+            let (c, len) = char_at(text, at);
+            let (next, shown) = ansi_step(state, c);
+            state = next;
+            if shown {
+                width = add(width, char_width(c));
+            }
+            at += len;
+        }
+    }
+    width
+}
+
+/// The word in `start..end` of the line, without the spaces at its end.
+fn word_from(line: &[u8], start: usize, end: usize) -> Word
+    requires { start ≤ end }
+    ensures {
+        (result.start ≡ start) × (result.end ≡ end) × (start ≤ result.word_end) × (result.word_end ≤ end)
+        × specs.Spaces line.now result.word_end end
+    }
+{
+    let mut word_end = end;
+    for _round in start..end {
+        if word_end > start && word_end <= line.len() && line[word_end - 1] == b' ' {
+            word_end -= 1;
+        }
+    }
+    Word { start, word_end, end, width: display_width_bytes(part(line, start, word_end)) }
+}
+
+/// The words of a line, each with the spaces after it, as `WordSeparator::AsciiSpace` finds them. A line that starts
+/// with spaces has an empty first word.
+pub fn find_words(line: &[u8]) -> Vec<Word>
+    ensures { specs.Covers line.now 0 result (length line.now) }
+    ensures cuts { is_utf8 line.now ≡ true → specs.Cut line.now result }
+{
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_whitespace = false;
+    for i in 0..line.len() {
+        let space = line[i] == b' ';
+        if in_whitespace && !space {
+            out.push(word_from(line, start, i));
+            start = i;
+        }
+        in_whitespace = space;
+    }
+    if start < line.len() {
+        out.push(word_from(line, start, line.len()));
+    }
+    out
+}
+
+/// Whether a character is a letter or a digit.
+fn alphanumeric(c: Option<char>) -> bool {
+    match c {
+        Some(c) => c.is_alphanumeric(),
+        None => false,
+    }
+}
+
+/// Whether the word is split after the `-` at `idx`: one that has a letter or digit on each side, inside the word.
+fn hyphen_at(line: &[u8], w: &Word, idx: usize) -> bool
+    ensures {
+        result ≡ true
+          → (w.now.start < idx) × (idx + 1 < w.now.word_end) × (idx < length line.now) × (get_or line.now idx 0 ≡ 45)
+    }
+{
+    if idx > w.start && idx < line.len() && line[idx] == b'-' && idx + 1 < w.word_end {
+        if alphanumeric(char_before(line, idx)) {
+            let (next, _) = char_at(line, idx + 1);
+            return next.is_alphanumeric();
+        }
+    }
+    false
+}
+
+/// The word split after each such `-`, added to `out`.
+fn split_hyphens(line: &[u8], w: &Word, out: &mut Vec<Word>)
+    ensures { specs.Splits line.now w.now out.old out.new }
+{
+    let mut prev = w.start;
+    for idx in w.start..w.word_end {
+        if hyphen_at(line, w, idx) {
+            out.push(Word { start: prev, word_end: idx + 1, end: idx + 1, width: display_width_bytes(part(line, prev, idx + 1)) });
+            prev = idx + 1;
+        }
+    }
+    out.push(Word { start: prev, word_end: w.word_end, end: w.end, width: display_width_bytes(part(line, prev, w.word_end)) });
+}
+
+/// The words, each split after every `-` that has a letter or digit on each side, with `HyphenSplitter`.
+pub fn split_words(line: &[u8], words: &[Word], splitter: WordSplitter) -> Vec<Word>
+    ensures covers { specs.Covers line.now 0 words.now (length line.now) → specs.Covers line.now 0 result (length line.now) }
+    ensures cuts { is_utf8 line.now ≡ true → specs.Cut line.now words.now → specs.Cut line.now result }
+{
+    let mut out = Vec::new();
+    for w in words {
+        if splitter == WordSplitter::HyphenSplitter {
+            split_hyphens(line, w, &mut out);
+        } else {
+            out.push(*w);
+        }
+    }
+    out
+}
+
+/// The word in pieces that are each at most `line_width` columns wide, or one character if that is wider. A piece
+/// ends only where a character starts.
+fn break_apart(line: &[u8], w: &Word, line_width: usize, out: &mut Vec<Word>)
+    ensures { specs.Splits line.now w.now out.old out.new }
+{
+    let mut offset = w.start;
+    let mut width = 0;
+    let mut state = NORMAL;
+    for at in w.start..w.word_end {
+        if at < line.len() && (line[at] >> 6) != 2 {
+            let (c, _len) = char_at(line, at);
+            let (next, shown) = ansi_step(state, c);
+            state = next;
+            if shown {
+                let cw = char_width(c);
+                if width > 0 && add(width, cw) > line_width {
+                    out.push(Word { start: offset, word_end: at, end: at, width });
+                    offset = at;
+                    width = cw;
+                } else {
+                    width = add(width, cw);
+                }
+            }
+        }
+    }
+    out.push(Word { start: offset, word_end: w.word_end, end: w.end, width });
+}
+
+/// The words, with each that is wider than `line_width` broken apart.
+pub fn break_words(line: &[u8], words: &[Word], line_width: usize) -> Vec<Word>
+    ensures covers { specs.Covers line.now 0 words.now (length line.now) → specs.Covers line.now 0 result (length line.now) }
+    ensures cuts { is_utf8 line.now ≡ true → specs.Cut line.now words.now → specs.Cut line.now result }
+{
+    let mut out = Vec::new();
+    for w in words {
+        if w.width > line_width {
+            break_apart(line, w, line_width, &mut out);
+        } else {
+            out.push(*w);
+        }
+    }
+    out
+}

@@ -1,0 +1,71 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on pieces of a text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.textwrap.specs use join, lines_upto, part, texts
+from Rattle.textwrap.types use words-Word
+from std.Bool use Bool
+from native.List use drop, length, lengths, take
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub texts_snoc : (xs : List (RefValue (List ℕ))) (x : RefValue (List ℕ)) → texts (xs ++ (x ∷ [])) ≡ texts xs ++ (x.now ∷ [])
+texts_snoc [] _ = refl
+texts_snoc (y ∷ ys) x = ap (λ r. y.now ∷ r) (texts_snoc ys x)
+
+-- Cutting the last piece where `sep` stands in it.
+pub join_split : (sep : List ℕ) (xs : List (List ℕ)) (p q : List ℕ)
+    → join sep (xs ++ (((p ++ sep) ++ q) ∷ [])) ≡ join sep ((xs ++ (p ∷ [])) ++ (q ∷ []))
+join_split _ [] _ _ = refl
+join_split _ (_ ∷ []) _ _ = refl
+join_split sep (x ∷ y ∷ r) p q = ap (λ rest. (x ++ sep) ++ rest) (join_split sep (y ∷ r) p q)
+
+-- What lies after `a` is what lies between `a` and `b`, and then what lies after `b`.
+pub drop_split : (t : List ℕ) (a b : ℕ) → a ≤ b → drop a t ≡ drop a (take b t) ++ drop b t
+unfolding drop take
+drop_split [] zero zero _ = refl
+drop_split [] zero (suc _) _ = refl
+drop_split [] (suc _) zero _ = refl
+drop_split [] (suc _) (suc _) _ = refl
+drop_split (x ∷ t) zero zero _ = refl
+drop_split (x ∷ t) zero (suc b) _ = ap (λ r. x ∷ r) (drop_split t zero b omega)
+drop_split (x ∷ t) (suc a) zero h = absurd (omega only h)
+drop_split (x ∷ t) (suc a) (suc b) h = drop_split t a b omega
+
+pub take_all : (t : List ℕ) → take (length t) t ≡ t
+unfolding take length
+take_all [] = refl
+take_all (x ∷ t) = ap (λ r. x ∷ r) (take_all t)
+
+pub part_is : (t : List ℕ) (a b : ℕ) → a ≤ b → b ≤ length t → part t a b ≡ drop a (take b t)
+part_is t a b h k = grind
+
+-- A cut where `sep` stands keeps the join.
+pub split_step : (e t : List ℕ) (xs : List (RefValue (List ℕ))) (p : RefValue (List ℕ)) (start at : ℕ)
+    → start ≤ at → at + length e ≤ length t
+    → part t at (at + length e) ≡ e
+    → p.now ≡ part t start at
+    → join e (texts xs ++ (drop start t ∷ [])) ≡ t
+    → join e (texts (xs ++ (p ∷ [])) ++ (drop (at + length e) t ∷ [])) ≡ t
+split_step e t xs p start at h k found pnow inv =
+    let P = drop start (take at t) in
+    let R = drop (at + length e) t in
+    let pis : p.now ≡ P = pnow ∙ part_is t start at h (omega only k) in
+    let eis : drop at (take (at + length e) t) ≡ e = sym (part_is t at (at + length e) omega k) ∙ found in
+    let whole : drop start t ≡ (P ++ e) ++ R =
+      drop_split t start at h
+      ∙ ap (λ d. P ++ d) (drop_split t at (at + length e) omega ∙ ap (λ x. x ++ R) eis)
+      ∙ sym (append_assoc P e R) in
+    ap (λ l. join e (l ++ (R ∷ []))) (texts_snoc xs p ∙ ap (λ q. texts xs ++ (q ∷ [])) pis)
+    ∙ sym (join_split e (texts xs) P R)
+    ∙ ap (λ d. join e (texts xs ++ (d ∷ []))) (sym whole)
+    ∙ inv
+
+pub length_upto : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (first rest : List ℕ)
+    (before : List (List ℕ)) (k : ℕ) → length (lines_upto line words starts keep first rest before k) ≡ length before + k
+length_upto _ _ _ _ _ _ before zero = omega
+length_upto line words starts keep first rest before (suc k) =
+    grind (lengths, length_upto line words starts keep first rest before k)

@@ -1,0 +1,108 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The lines that `wrap` makes of one line of the text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.textwrap.specs.Lines use join, part
+from Rattle.textwrap.specs.Width use display_width
+from Rattle.textwrap.specs.Words use Covers, Cut, Spaces
+from Rattle.textwrap.specs.Wrap use first_fit
+from Rattle.textwrap.specs.Fit use AllFit
+from Rattle.textwrap.types use words-Word
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌
+
+abbrev pub blank : words-Word
+blank = record { start = 0; word_end = 0; end = 0; width = 0 }
+
+-- The width of each word, and of the spaces after it.
+abbrev pub sizes_of : List words-Word → List (ℕ × ℕ)
+sizes_of [] = []
+sizes_of (w ∷ ws) = (w.width, w.end - w.word_end) ∷ sizes_of ws
+
+-- Where the words of line `k` end: where the next line starts, or after the last word.
+abbrev pub line_end : (starts : List ℕ) (count k : ℕ) → ℕ
+line_end starts count k = cond (ltb (suc k) (length starts)) (get_or starts (suc k) 0) count
+
+-- The text of the words `from` to `to`, without the spaces after the last unless `keep`.
+abbrev pub text_of : (line : List ℕ) (words : List words-Word) (from to : ℕ) (keep : Bool) → List ℕ
+text_of line words from to keep =
+    part line (get_or words from blank).start
+      (cond keep (get_or words (to - 1) blank).end (get_or words (to - 1) blank).word_end)
+
+-- Line `k`, after its indent. A line with no words is empty.
+abbrev pub line_at : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (indent : List ℕ)
+    (k : ℕ) → List ℕ
+line_at line words starts keep indent k =
+    cond (ltb (get_or starts k 0) (line_end starts (length words) k)
+        && leb (line_end starts (length words) k) (length words))
+      (indent ++ text_of line words (get_or starts k 0) (line_end starts (length words) k) keep)
+      []
+
+-- The lines before, then the first `k` lines of these words. The first line of all has the indent `first`.
+abbrev pub lines_upto : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool)
+    (first rest : List ℕ) (before : List (List ℕ)) (k : ℕ) → List (List ℕ)
+lines_upto line words starts keep first rest before zero = before
+lines_upto line words starts keep first rest before (suc k) =
+    lines_upto line words starts keep first rest before k
+      ++ (line_at line words starts keep (cond (eqb (length before + k) 0) first rest) k ∷ [])
+
+-- `e` is where the spaces at the end of the line start.
+abbrev pub Trimmed : (line : List ℕ) (e : ℕ) → Type 0
+Trimmed line e = (e ≤ length line) × Spaces line e (length line) × (0 < e → get_or line (e - 1) 0 ≢ 32)
+
+-- Whether a line takes the short way: fewer bytes than the width, and no indent.
+abbrev pub short : (line : List ℕ) (width : ℕ) (first rest : List ℕ) (before : List (List ℕ)) → Bool
+short line width first rest before = ltb (length line) width && eqb (length (cond (eqb (length before) 0) first rest)) 0
+
+-- What `wrap` adds for one line: a short line as it is, without the spaces at its end unless `keep`; any other line
+-- cut into words that cover it, put on lines by first fit.
+abbrev pub Wrapped : (line : List ℕ) (width : ℕ) (first rest : List ℕ) (keep : Bool)
+    (before after : List (List ℕ)) → Type 0
+Wrapped line width first rest keep before after =
+    ((short line width first rest before ≡ true)
+      × (e : ℕ) × Trimmed line e × (after ≡ before ++ (cond keep line (part line 0 e) ∷ [])))
+    ⊎ ((short line width first rest before ≡ false)
+      × (words : List words-Word) × Covers line 0 words (length line) × (is_utf8 line ≡ true → Cut line words)
+      × (after ≡ lines_upto line words
+          (first_fit (width - display_width (characters_of first)) (width - display_width (characters_of rest))
+            (sizes_of words))
+          keep first rest before
+          (length (first_fit (width - display_width (characters_of first)) (width - display_width (characters_of rest))
+            (sizes_of words))))
+      × AllFit (width - display_width (characters_of first)) (width - display_width (characters_of rest))
+          (sizes_of words))
+
+-- What `wrap` makes of the lines of a text, one after another.
+abbrev pub WrapsAll : (pieces : List (List ℕ)) (width : ℕ) (first rest : List ℕ) (keep : Bool)
+    (before after : List (List ℕ)) → Type 0
+WrapsAll [] width first rest keep before after = after ≡ before
+WrapsAll (piece ∷ more) width first rest keep before after =
+    (mid : List (List ℕ)) × Wrapped piece width first rest keep before mid × WrapsAll more width first rest keep mid after
+
+-- Each is UTF-8.
+abbrev pub AllUtf8 : List (List ℕ) → Type 0
+AllUtf8 [] = Unit {0}
+AllUtf8 (x ∷ xs) = (is_utf8 x ≡ true) × AllUtf8 xs
+
+-- What `wrap` makes of a text: its lines between line endings, each wrapped.
+abbrev pub WrapsText : (text ending : List ℕ) (width : ℕ) (first rest : List ℕ) (keep : Bool)
+    (lines : List (List ℕ)) → Type 0
+WrapsText text ending width first rest keep lines =
+    (pieces : List (List ℕ)) × (join ending pieces ≡ text) × WrapsAll pieces width first rest keep [] lines
+
+-- Whether the byte is in the text.
+abbrev pub has_byte : (b : ℕ) → List ℕ → Bool
+has_byte b [] = false
+has_byte b (x ∷ xs) = eqb x b || has_byte b xs
+
+-- Whether `fill` takes its short way.
+abbrev pub fill_short : (text : List ℕ) (width : ℕ) (first : List ℕ) → Bool
+fill_short text width first = ltb (length text) width && not (has_byte 10 text) && eqb (length first) 0

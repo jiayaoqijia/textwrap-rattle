@@ -1,0 +1,59 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `wrap` keeps of a text. Each line it makes is its indent and then a body taken from the text, or is empty with
+-- an empty body. The bodies, each followed by the spaces dropped after it, are the text's line again, and the lines of
+-- the text joined by the line ending are the text. Only spaces (byte 32) are dropped, and none when trailing spaces
+-- are kept.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.textwrap.specs.Lines use join
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- A line made of an indent and a body.
+abbrev pub Indented : (indent body out : List ℕ) → Type 0
+Indented indent body out = (out ≡ indent ++ body) ⊎ ((out ≡ []) × (body ≡ []))
+
+-- Each body followed by its gap.
+abbrev pub glue : List (List ℕ × List ℕ) → List ℕ
+glue [] = []
+glue (p ∷ ps) = (p.0 ++ p.1) ++ glue ps
+
+abbrev pub AllSpaces : List ℕ → Type 0
+AllSpaces x = (j : ℕ) → j < length x → get_or x j 0 ≡ 32
+
+-- The gaps are spaces, and empty if trailing spaces are kept.
+abbrev pub Gaps : Bool → List (List ℕ × List ℕ) → Type 0
+Gaps keep [] = Unit {0}
+Gaps keep (p ∷ ps) = AllSpaces p.1 × (keep ≡ true → p.1 ≡ []) × Gaps keep ps
+
+-- Line `k` of the output, counted over the whole text, has the first indent if it is the first and the other indent
+-- otherwise.
+abbrev pub IndentsOf : (first rest : List ℕ) (k : ℕ) → List (List ℕ × List ℕ) → List (List ℕ) → Type 0
+IndentsOf first rest k [] [] = Unit {0}
+IndentsOf first rest k [] (o ∷ os) = ⊥
+IndentsOf first rest k (p ∷ ps) [] = ⊥
+IndentsOf first rest k (p ∷ ps) (o ∷ os) =
+    Indented (cond (eqb k 0) first rest) p.0 o × IndentsOf first rest (suc k) ps os
+
+-- The lines added for one line of the text give that line back.
+abbrev pub Restores : (line first rest : List ℕ) (keep : Bool) (before after : List (List ℕ)) → Type 0
+Restores line first rest keep before after =
+    (pairs : List (List ℕ × List ℕ)) × (new : List (List ℕ)) × (after ≡ before ++ new)
+    × IndentsOf first rest (length before) pairs new × (glue pairs ≡ line) × Gaps keep pairs
+
+abbrev pub RestoresAll : (pieces : List (List ℕ)) (first rest : List ℕ) (keep : Bool)
+    (before after : List (List ℕ)) → Type 0
+RestoresAll [] first rest keep before after = after ≡ before
+RestoresAll (piece ∷ more) first rest keep before after =
+    (mid : List (List ℕ)) × Restores piece first rest keep before mid × RestoresAll more first rest keep mid after
+
+-- Nothing of the text is lost but spaces at the ends of lines and the line endings.
+abbrev pub KeepsText : (text ending first rest : List ℕ) (keep : Bool) (lines : List (List ℕ)) → Type 0
+KeepsText text ending first rest keep lines =
+    (pieces : List (List ℕ)) × (join ending pieces ≡ text) × RestoresAll pieces first rest keep [] lines

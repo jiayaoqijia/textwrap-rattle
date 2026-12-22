@@ -1,0 +1,417 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `wrap` loses nothing of a text but spaces at the ends of lines and the line endings.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.textwrap.crate.proofs.Lines use drop_split, part_is, take_all
+from Rattle.textwrap.crate.proofs.Utf8 use bool_cases
+from Rattle.textwrap.specs use
+    AllSpaces, Covers, Gaps, Indented, IndentsOf, KeepsText, Restores, WrapsText, RestoresAll, Spaces, Trimmed, WrapsAll, Wrapped, blank,
+    display_width, first_fit, fits, glue, line_at, line_end, lines_upto, part, sat_add, sizes_of, text_of
+from Rattle.textwrap.types use words-Word
+from native.Bool use eqb, leb, ltb
+from native.List use drop, elements, get_or, length, length-eq-zero_iff, lengths, take, take-take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists of lines built one at a time.
+
+pub indents_snoc : (f r : List ℕ) (k : ℕ) (ps : List (List ℕ × List ℕ)) (os : List (List ℕ)) (p : List ℕ × List ℕ)
+    (o : List ℕ) → IndentsOf f r k ps os → Indented (cond (eqb (k + length ps) 0) f r) p.0 o
+    → IndentsOf f r k (ps ++ (p ∷ [])) (os ++ (o ∷ []))
+unfolding length
+indents_snoc f r k [] [] p o _ i =
+    (subst (λ n. Indented (cond (eqb n 0) f r) p.0 o) (let e : k + 0 ≡ k = omega in e) i, tt)
+indents_snoc f r k [] (_ ∷ _) p o h _ = absurd h
+indents_snoc f r k (_ ∷ _) [] p o h _ = absurd h
+indents_snoc f r k (q ∷ ps) (u ∷ os) p o h i =
+    (h.0, indents_snoc f r (suc k) ps os p o h.1
+      (subst (λ n. Indented (cond (eqb n 0) f r) p.0 o) (let e : k + suc (length ps) ≡ suc k + length ps = omega in e) i))
+
+pub glue_snoc : (ps : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ) → glue (ps ++ (p ∷ [])) ≡ glue ps ++ (p.0 ++ p.1)
+glue_snoc [] p = append-nil (p.0 ++ p.1)
+glue_snoc (q ∷ ps) p = ap (λ x. (q.0 ++ q.1) ++ x) (glue_snoc ps p) ∙ sym (append_assoc (q.0 ++ q.1) (glue ps) (p.0 ++ p.1))
+
+pub gaps_snoc : (keep : Bool) (ps : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ) → Gaps keep ps → AllSpaces p.1
+    → (keep ≡ true → p.1 ≡ []) → Gaps keep (ps ++ (p ∷ []))
+gaps_snoc keep [] p _ s k = (s, k, tt)
+gaps_snoc keep (q ∷ ps) p g s k = (g.0, g.1, gaps_snoc keep ps p g.2 s k)
+
+-- ---- Pieces of a text.
+
+pub part_concat : (t : List ℕ) (a b c : ℕ) → a ≤ b → b ≤ c → c ≤ length t → part t a b ++ part t b c ≡ part t a c
+part_concat t a b c hab hbc hc =
+    let mb : take b (take c t) ≡ take b t = take-take b c t ∙ ap (λ m. take m t) (let e : min b c ≡ b = grind in e) in
+    ap (λ x. x ++ part t b c) (part_is t a b hab (omega only (hbc, hc)))
+    ∙ ap (λ x. drop a (take b t) ++ x) (part_is t b c hbc hc)
+    ∙ sym (drop_split (take c t) a b hab ∙ ap (λ x. drop a x ++ drop b (take c t)) mb)
+    ∙ sym (part_is t a c (omega only (hab, hbc)) hc)
+
+pub part_whole : (t : List ℕ) → part t 0 (length t) ≡ t
+part_whole t = part_is t 0 (length t) omega omega ∙ (let d : drop 0 (take (length t) t) ≡ take (length t) t = grind in d) ∙ take_all t
+
+pub nil_spaces : AllSpaces []
+nil_spaces j lt = absurd (grind only (lt, lengths))
+
+pub part_spaces : (t : List ℕ) (a b : ℕ) → Spaces t a b → b ≤ length t → AllSpaces (part t a b)
+part_spaces t a b sp hb j lt =
+    elim (bool_cases (leb a b && leb b (length t))) [
+      | inl good ↦
+          let le : a ≤ b = grind only (good) in
+          let eq : part t a b ≡ drop a (take b t) = part_is t a b le hb in
+          let lt2 : j < b - a = grind (lengths, eq, lt, hb) in
+          let g : get_or (part t a b) j 0 ≡ get_or t (a + j) 0 = grind (elements, lengths, eq, lt2, hb) in
+          g ∙ sp (a + j) omega omega
+      | inr bad ↦
+          let none : part t a b ≡ [] = ap (λ c. cond c (drop a (take b t)) []) bad in
+          absurd (grind only (lt, none, lengths))
+    ]
+
+-- ---- Words that cover a text.
+
+-- Where word `i` starts, or the end after the last word.
+abbrev pub pos : (ws : List words-Word) (to i : ℕ) → ℕ
+pos ws to i = cond (ltb i (length ws)) (get_or ws i blank).start to
+
+pub pos_nil : (to i : ℕ) → pos [] to i ≡ to
+pos_nil to i = grind (lengths)
+
+pub pos_zero : (w : words-Word) (ws : List words-Word) (to : ℕ) → pos (w ∷ ws) to 0 ≡ w.start
+pos_zero w ws to = grind (lengths, elements)
+
+pub pos_suc : (w : words-Word) (ws : List words-Word) (to i : ℕ) → pos (w ∷ ws) to (suc i) ≡ pos ws to i
+pos_suc w ws to i = grind (lengths, elements)
+
+pub pos_end : (ws : List words-Word) (to : ℕ) → pos ws to (length ws) ≡ to
+pos_end ws to = grind (lengths)
+
+pub covers_le : (t : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) → Covers t from ws to → from ≤ to
+covers_le t from [] to h = omega only (h)
+covers_le t from (w ∷ ws) to h = let n = covers_le t w.end ws to h.4 in omega only (h.0, h.1, h.2, n)
+
+pub covers_pos0 : (t : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) → Covers t from ws to → pos ws to 0 ≡ from
+covers_pos0 t from [] to h = pos_nil to 0 ∙ sym h
+covers_pos0 t from (w ∷ ws) to h = pos_zero w ws to ∙ h.0
+
+abbrev pub WordIn : (t : List ℕ) (from to : ℕ) (w : words-Word) → Type 0
+WordIn t from to w =
+    Spaces t w.word_end w.end × (w.start ≤ w.word_end) × (w.word_end ≤ w.end) × (w.end ≤ to) × (from ≤ w.start)
+
+pub covers_at : (t : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) → Covers t from ws to
+    → (i : ℕ) → i < length ws → WordIn t from to (get_or ws i blank)
+unfolding get_or length
+covers_at t from [] to _ i lt = absurd (omega only (lt))
+covers_at t from (w ∷ ws) to h zero _ =
+    (h.3, h.1, h.2, covers_le t w.end ws to h.4, omega only (h.0))
+covers_at t from (w ∷ ws) to h (suc i) lt =
+    let n = covers_at t w.end ws to h.4 i (omega only (lt)) in
+    (n.0, n.1, n.2, n.3, omega only (h.0, h.1, h.2, n.4))
+
+pub covers_next : (t : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) → Covers t from ws to
+    → (i : ℕ) → i < length ws → (get_or ws i blank).end ≡ pos ws to (suc i)
+unfolding get_or length
+covers_next t from [] to _ i lt = absurd (omega only (lt))
+covers_next t from (w ∷ ws) to h zero _ = sym (pos_suc w ws to 0 ∙ covers_pos0 t w.end ws to h.4)
+covers_next t from (w ∷ ws) to h (suc i) lt =
+    covers_next t w.end ws to h.4 i (omega only (lt)) ∙ sym (pos_suc w ws to (suc i))
+
+pub covers_mono : (t : List ℕ) (from : ℕ) (ws : List words-Word) (to : ℕ) → Covers t from ws to
+    → (i j : ℕ) → i ≤ j → j ≤ length ws → (from ≤ pos ws to i) × (pos ws to i ≤ pos ws to j) × (pos ws to j ≤ to)
+unfolding length
+covers_mono t from [] to h i j _ _ =
+    let a = pos_nil to i in let b = pos_nil to j in (omega only (h, a), omega only (a, b), omega only (b))
+covers_mono t from (w ∷ ws) to h zero zero _ _ =
+    let a = pos_zero w ws to in let l = covers_le t from (w ∷ ws) to h in
+    (omega only (a, h.0), omega, omega only (a, h.0, l))
+covers_mono t from (w ∷ ws) to h zero (suc j) _ hj =
+    let a = pos_zero w ws to in let b = pos_suc w ws to j in
+    let n = covers_mono t w.end ws to h.4 zero j omega (omega only (hj)) in
+    (omega only (a, h.0), omega only (a, b, h.0, h.1, h.2, n.0, n.1), omega only (b, n.2))
+covers_mono t from (w ∷ ws) to h (suc i) zero hij _ = absurd (omega only (hij))
+covers_mono t from (w ∷ ws) to h (suc i) (suc j) hij hj =
+    let a = pos_suc w ws to i in let b = pos_suc w ws to j in
+    let n = covers_mono t w.end ws to h.4 i j (omega only (hij)) (omega only (hj)) in
+    (omega only (a, h.0, h.1, h.2, n.0), omega only (a, b, n.1), omega only (b, n.2))
+
+-- ---- The starts of lines rise.
+
+abbrev pub Chain : ℕ → List ℕ → ℕ → Type 0
+Chain p [] n = p < n
+Chain p (x ∷ xs) n = (p < x) × Chain x xs n
+
+pub chain_lt : (p : ℕ) (xs : List ℕ) (n : ℕ) → Chain p xs n → p < n
+chain_lt p [] n h = h
+chain_lt p (x ∷ xs) n h = let l = chain_lt x xs n h.1 in omega only (h.0, l)
+
+pub fits_chain : (fst rst : ℕ) (sizes : List (ℕ × ℕ)) (idx start width : ℕ) (later : Bool) → start ≤ idx
+    → start < idx + length sizes → Chain start (fits fst rst sizes idx start width later) (idx + length sizes)
+unfolding length
+fits_chain fst rst [] idx start width later _ h = h
+fits_chain fst rst ((w, s) ∷ more) idx start width later h1 h2 =
+    let N : idx + suc (length more) ≡ suc idx + length more = omega in
+    let A = fits fst rst more (suc idx) idx (sat_add 0 (sat_add w s)) true in
+    let B = fits fst rst more (suc idx) start (sat_add width (sat_add w s)) later in
+    let C = ltb (cond later rst fst) (sat_add width w) && ltb start idx in
+    elim (bool_cases C) [
+      | inl good ↦
+          let lt : start < idx = grind only (good) in
+          let ih = fits_chain fst rst more (suc idx) idx (sat_add 0 (sat_add w s)) true omega omega in
+          subst (λ c. Chain start (cond c (idx ∷ A) B) (idx + suc (length more))) (sym good)
+            (lt, subst (Chain idx A) (sym N) ih)
+      | inr bad ↦
+          let ih = fits_chain fst rst more (suc idx) start (sat_add width (sat_add w s)) later
+            (omega only (h1)) (omega only (h2, N)) in
+          subst (λ c. Chain start (cond c (idx ∷ A) B) (idx + suc (length more))) (sym bad)
+            (subst (Chain start B) (sym N) ih)
+    ]
+
+pub line_end_cons : (p : ℕ) (xs : List ℕ) (n k : ℕ) → line_end (p ∷ xs) n (suc k) ≡ line_end xs n k
+line_end_cons p xs n k = grind (lengths, elements)
+
+pub chain_get : (p : ℕ) (xs : List ℕ) (n : ℕ) → Chain p xs n → (k : ℕ) → k < length (p ∷ xs)
+    → (get_or (p ∷ xs) k 0 < line_end (p ∷ xs) n k) × (line_end (p ∷ xs) n k ≤ n)
+chain_get p [] n h zero _ = let e : line_end (p ∷ []) n 0 ≡ n = grind (lengths) in
+    let g : get_or (p ∷ []) 0 0 ≡ p = grind (elements) in (omega only (e, g, h), omega only (e))
+chain_get p [] n h (suc k) lt = absurd (grind only (lt, lengths))
+chain_get p (x ∷ xs) n h zero _ =
+    let e : line_end (p ∷ x ∷ xs) n 0 ≡ x = grind (lengths, elements) in
+    let g : get_or (p ∷ x ∷ xs) 0 0 ≡ p = grind (elements) in
+    let l = chain_lt x xs n h.1 in
+    (omega only (e, g, h.0), omega only (e, l))
+chain_get p (x ∷ xs) n h (suc k) lt =
+    let ih = chain_get x xs n h.1 k (grind only (lt, lengths)) in
+    let e = line_end_cons p (x ∷ xs) n k in
+    let g : get_or (p ∷ x ∷ xs) (suc k) 0 ≡ get_or (x ∷ xs) k 0 = grind (elements) in
+    (omega only (e, g, ih.0), omega only (e, ih.1))
+
+-- ---- The lines of one line of the text.
+
+abbrev pub valid : (starts : List ℕ) (n k : ℕ) → Bool
+valid starts n k = ltb (get_or starts k 0) (line_end starts n k) && leb (line_end starts n k) n
+
+abbrev pub last_of : (words : List words-Word) (starts : List ℕ) (k : ℕ) → words-Word
+last_of words starts k = get_or words (line_end starts (length words) k - 1) blank
+
+abbrev pub body : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (k : ℕ) → List ℕ
+body line words starts keep k =
+    cond (valid starts (length words) k)
+      (text_of line words (get_or starts k 0) (line_end starts (length words) k) keep) []
+
+abbrev pub gap : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (k : ℕ) → List ℕ
+gap line words starts keep k =
+    cond (valid starts (length words) k)
+      (cond keep [] (part line (last_of words starts k).word_end (last_of words starts k).end)) []
+
+abbrev pub pairs_upto : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (k : ℕ)
+    → List (List ℕ × List ℕ)
+pairs_upto line words starts keep zero = []
+pairs_upto line words starts keep (suc k) =
+    pairs_upto line words starts keep k ++ ((body line words starts keep k, gap line words starts keep k) ∷ [])
+
+pub line_indented : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (indent : List ℕ)
+    (k : ℕ) → Indented indent (body line words starts keep k) (line_at line words starts keep indent k)
+line_indented line words starts keep indent k =
+    let T = text_of line words (get_or starts k 0) (line_end starts (length words) k) keep in
+    elim (bool_cases (valid starts (length words) k)) [
+      | inl good ↦
+          inl (ap (λ b. cond b (indent ++ T) []) good ∙ ap (λ x. indent ++ x) (sym (ap (λ b. cond b T []) good)))
+      | inr bad ↦ inr (ap (λ b. cond b (indent ++ T) []) bad, ap (λ b. cond b T []) bad)
+    ]
+
+pub gap_spaces : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (k : ℕ)
+    → Covers line 0 words (length line) → AllSpaces (gap line words starts keep k) × (keep ≡ true → gap line words starts keep k ≡ [])
+gap_spaces line words starts keep k cov =
+    let L = last_of words starts k in
+    let P = part line L.word_end L.end in
+    elim (bool_cases (valid starts (length words) k)) [
+      | inl good ↦
+          let e = line_end starts (length words) k in
+          let ok : (e - 1) < length words = grind only (good) in
+          let w = covers_at line 0 words (length line) cov (e - 1) ok in
+          let g : gap line words starts keep k ≡ cond keep [] P = ap (λ b. cond b (cond keep [] P) []) good in
+          elim (bool_cases keep) [
+            | inl kt ↦ let z : gap line words starts keep k ≡ [] = g ∙ ap (λ b. cond b [] P) kt in
+                (subst AllSpaces (sym z) nil_spaces, λ _. z)
+            | inr kf ↦ let z : gap line words starts keep k ≡ P = g ∙ ap (λ b. cond b [] P) kf in
+                (subst AllSpaces (sym z) (part_spaces line L.word_end L.end w.0 w.3),
+                  λ kt. absurd (grind only (kt, kf)))
+          ]
+      | inr bad ↦
+          let z : gap line words starts keep k ≡ [] = ap (λ b. cond b (cond keep [] P) []) bad in
+          (subst AllSpaces (sym z) nil_spaces, λ _. z)
+    ]
+
+pub upto_restores : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (f r : List ℕ)
+    (before : List (List ℕ)) → Covers line 0 words (length line) → (k : ℕ)
+    → (new : List (List ℕ)) × (lines_upto line words starts keep f r before k ≡ before ++ new)
+      × IndentsOf f r (length before) (pairs_upto line words starts keep k) new
+      × Gaps keep (pairs_upto line words starts keep k) × (length (pairs_upto line words starts keep k) ≡ k)
+upto_restores line words starts keep f r before cov zero = ([], sym (append-nil before), tt, tt, grind (lengths))
+upto_restores line words starts keep f r before cov (suc k) =
+    let ih = upto_restores line words starts keep f r before cov k in
+    let ind = cond (eqb (length before + k) 0) f r in
+    let o = line_at line words starts keep ind k in
+    let p : List ℕ × List ℕ = (body line words starts keep k, gap line words starts keep k) in
+    let ps = pairs_upto line words starts keep k in
+    let gs = gap_spaces line words starts keep k cov in
+    let i1 : Indented (cond (eqb (length before + length ps) 0) f r) p.0 o =
+      subst (λ n. Indented (cond (eqb (length before + n) 0) f r) p.0 o) (sym ih.4)
+        (line_indented line words starts keep ind k) in
+    (ih.0 ++ (o ∷ []),
+      ap (λ l. l ++ (o ∷ [])) ih.1 ∙ append_assoc before ih.0 (o ∷ []),
+      indents_snoc f r (length before) ps ih.0 p o ih.2 i1,
+      gaps_snoc keep ps p ih.3 gs.0 gs.1,
+      grind (lengths, ih.4))
+
+-- A line's body and gap are the text from its first word to the word after its last.
+pub line_piece : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (k : ℕ)
+    → Covers line 0 words (length line) → valid starts (length words) k ≡ true
+    → body line words starts keep k ++ gap line words starts keep k
+      ≡ part line (pos words (length line) (get_or starts k 0)) (pos words (length line) (line_end starts (length words) k))
+line_piece line words starts keep k cov good =
+    let n = length words in
+    let s = get_or starts k 0 in
+    let e = line_end starts n k in
+    let L = last_of words starts k in
+    let F = get_or words s blank in
+    let se : s < e = grind only (good) in
+    let en : e ≤ n = grind only (good) in
+    let w = covers_at line 0 words (length line) cov (e - 1) (omega only (se, en)) in
+    let nx : L.end ≡ pos words (length line) e =
+      covers_next line 0 words (length line) cov (e - 1) (omega only (se, en))
+      ∙ ap (pos words (length line)) (let q : suc (e - 1) ≡ e = omega only (se) in q) in
+    let ps : pos words (length line) s ≡ F.start = grind (lengths, se, en) in
+    let m = covers_mono line 0 words (length line) cov s (e - 1) (omega only (se)) (omega only (se, en)) in
+    let pl : pos words (length line) (e - 1) ≡ L.start = grind (lengths, se, en) in
+    let b0 : body line words starts keep k ≡ part line F.start (cond keep L.end L.word_end) =
+      ap (λ c. cond c (text_of line words s e keep) []) good in
+    let g0 : gap line words starts keep k ≡ cond keep [] (part line L.word_end L.end) =
+      ap (λ c. cond c (cond keep [] (part line L.word_end L.end)) []) good in
+    elim (bool_cases keep) [
+      | inl kt ↦
+          ap (λ x. x ++ gap line words starts keep k) (b0 ∙ ap (λ c. part line F.start (cond c L.end L.word_end)) kt)
+          ∙ ap (λ x. part line F.start L.end ++ x) (g0 ∙ ap (λ c. cond c [] (part line L.word_end L.end)) kt)
+          ∙ append-nil (part line F.start L.end)
+          ∙ ap (λ a. part line a L.end) (sym ps) ∙ ap (λ b. part line (pos words (length line) s) b) nx
+      | inr kf ↦
+          ap (λ x. x ++ gap line words starts keep k) (b0 ∙ ap (λ c. part line F.start (cond c L.end L.word_end)) kf)
+          ∙ ap (λ x. part line F.start L.word_end ++ x) (g0 ∙ ap (λ c. cond c [] (part line L.word_end L.end)) kf)
+          ∙ part_concat line F.start L.word_end L.end (omega only (m.1, ps, pl, w.1)) w.2 w.3
+          ∙ ap (λ a. part line a L.end) (sym ps) ∙ ap (λ b. part line (pos words (length line) s) b) nx
+    ]
+
+pub glue_upto : (line : List ℕ) (words : List words-Word) (xs : List ℕ) (keep : Bool)
+    → Covers line 0 words (length line) → Chain 0 xs (length words) → (k : ℕ) → k < length (0 ∷ xs)
+    → glue (pairs_upto line words (0 ∷ xs) keep (suc k))
+      ≡ part line 0 (pos words (length line) (line_end (0 ∷ xs) (length words) k))
+glue_upto line words xs keep cov ch zero lt =
+    let S = 0 ∷ xs in
+    let c = chain_get 0 xs (length words) ch 0 lt in
+    let good : valid S (length words) 0 ≡ true = grind only (c.0, c.1) in
+    let p0 : get_or S 0 0 ≡ 0 = grind (elements) in
+    glue_snoc [] (body line words S keep 0, gap line words S keep 0)
+    ∙ line_piece line words S keep 0 cov good
+    ∙ ap (λ i. part line (pos words (length line) i) (pos words (length line) (line_end S (length words) 0))) p0
+    ∙ ap (λ a. part line a (pos words (length line) (line_end S (length words) 0)))
+        (covers_pos0 line 0 words (length line) cov)
+glue_upto line words xs keep cov ch (suc k) lt =
+    let S = 0 ∷ xs in
+    let n = length words in
+    let P = pos words (length line) in
+    let ih = glue_upto line words xs keep cov ch k (omega only (lt)) in
+    let c = chain_get 0 xs n ch (suc k) lt in
+    let good : valid S n (suc k) ≡ true = grind only (c.0, c.1) in
+    let ek : line_end S n k ≡ get_or S (suc k) 0 = grind (lengths, lt) in
+    let m = covers_mono line 0 words (length line) cov (line_end S n k) (line_end S n (suc k))
+      (omega only (ek, c.0)) c.1 in
+    glue_snoc (pairs_upto line words S keep (suc k)) (body line words S keep (suc k), gap line words S keep (suc k))
+    ∙ ap (λ x. x ++ (body line words S keep (suc k) ++ gap line words S keep (suc k))) ih
+    ∙ ap (λ x. part line 0 (P (line_end S n k)) ++ x) (line_piece line words S keep (suc k) cov good)
+    ∙ ap (λ i. part line 0 (P (line_end S n k)) ++ part line (P i) (P (line_end S n (suc k)))) (sym ek)
+    ∙ part_concat line 0 (P (line_end S n k)) (P (line_end S n (suc k))) omega m.1 m.2
+
+pub sizes_len : (ws : List words-Word) → length (sizes_of ws) ≡ length ws
+sizes_len [] = grind (lengths)
+sizes_len (w ∷ ws) = grind (lengths, sizes_len ws)
+
+pub glue_all : (line : List ℕ) (words : List words-Word) (a b : ℕ) (keep : Bool) → Covers line 0 words (length line)
+    → glue (pairs_upto line words (first_fit a b (sizes_of words)) keep (length (first_fit a b (sizes_of words))))
+      ≡ line
+glue_all line [] a b keep cov =
+    let S = 0 ∷ [] in
+    let bad : valid S 0 0 ≡ false = grind (lengths, elements) in
+    let none : line ≡ [] = (length-eq-zero_iff line).0 (sym cov) in
+    let bz : body line [] S keep 0 ≡ [] = ap (λ c. cond c (text_of line [] (get_or S 0 0) (line_end S 0 0) keep) []) bad in
+    let gz : gap line [] S keep 0 ≡ [] =
+      ap (λ c. cond c (cond keep [] (part line (last_of [] S 0).word_end (last_of [] S 0).end)) []) bad in
+    let one : length S ≡ 1 = grind (lengths) in
+    ap (λ m. glue (pairs_upto line [] S keep m)) one
+    ∙ glue_snoc [] (body line [] S keep 0, gap line [] S keep 0)
+    ∙ ap (λ x. x ++ gap line [] S keep 0) bz ∙ gz ∙ sym none
+glue_all line (w ∷ ws) a b keep cov =
+    let words = w ∷ ws in
+    let n = length words in
+    let F = fits a b (sizes_of words) 0 0 0 false in
+    let sl : length (sizes_of words) ≡ n = sizes_len words in
+    let ch0 = fits_chain a b (sizes_of words) 0 0 0 false omega (grind (lengths, sl)) in
+    let ch : Chain 0 F n = subst (Chain 0 F) (let q : 0 + length (sizes_of words) ≡ n = omega only (sl) in q) ch0 in
+    let g = glue_upto line words F keep cov ch (length F) (grind (lengths)) in
+    let ee : line_end (0 ∷ F) n (length F) ≡ n = grind (lengths) in
+    let len : length (0 ∷ F) ≡ suc (length F) = grind (lengths) in
+    ap (λ m. glue (pairs_upto line words (0 ∷ F) keep m)) len
+    ∙ g ∙ ap (λ i. part line 0 (pos words (length line) i)) ee
+    ∙ ap (part line 0) (pos_end words (length line)) ∙ part_whole line
+
+pub wrapped_restores : (line : List ℕ) (width : ℕ) (f r : List ℕ) (keep : Bool) (before after : List (List ℕ))
+    → Wrapped line width f r keep before after → Restores line f r keep before after
+wrapped_restores line width f r keep before after wr =
+    elim wr [
+      | inl fast ↦
+          let e = fast.1 in
+          let tr : Trimmed line e = fast.2 in
+          let I = cond (eqb (length before) 0) f r in
+          let B = cond keep line (part line 0 e) in
+          let G = cond keep [] (part line e (length line)) in
+          let z : length I ≡ 0 = grind only (fast.0) in
+          let inil : I ≡ [] = (length-eq-zero_iff I).0 z in
+          let ind : Indented I B B = inl (subst (λ i. B ≡ i ++ B) (sym inil) refl) in
+          let gl : glue ((B, G) ∷ []) ≡ line =
+            elim (bool_cases keep) [
+              | inl kt ↦
+                  ap (λ c. (cond c line (part line 0 e) ++ cond c [] (part line e (length line))) ++ []) kt
+                  ∙ append-nil (line ++ []) ∙ append-nil line
+              | inr kf ↦
+                  ap (λ c. (cond c line (part line 0 e) ++ cond c [] (part line e (length line))) ++ []) kf
+                  ∙ append-nil (part line 0 e ++ part line e (length line))
+                  ∙ part_concat line 0 e (length line) omega tr.0 omega ∙ part_whole line
+            ] in
+          let gp : AllSpaces G × (keep ≡ true → G ≡ []) =
+            elim (bool_cases keep) [
+              | inl kt ↦ let gz : G ≡ [] = ap (λ c. cond c [] (part line e (length line))) kt in
+                  (subst AllSpaces (sym gz) nil_spaces, λ _. gz)
+              | inr kf ↦ let gz : G ≡ part line e (length line) = ap (λ c. cond c [] (part line e (length line))) kf in
+                  (subst AllSpaces (sym gz) (part_spaces line e (length line) tr.1 omega), λ kt. absurd (grind only (kt, kf)))
+            ] in
+          ((B, G) ∷ [], B ∷ [], fast.3, (ind, tt), gl, (gp.0, gp.1, tt))
+      | inr slow ↦
+          let words = slow.1 in
+          let A = width - display_width (characters_of f) in
+          let R = width - display_width (characters_of r) in
+          let S = first_fit A R (sizes_of words) in
+          let u = upto_restores line words S keep f r before slow.2 (length S) in
+          (pairs_upto line words S keep (length S), u.0, slow.4 ∙ u.1, u.2, glue_all line words A R keep slow.2, u.3)
+    ]
+
+pub wraps_restores : (pieces : List (List ℕ)) (width : ℕ) (f r : List ℕ) (keep : Bool) (before after : List (List ℕ))
+    → WrapsAll pieces width f r keep before after → RestoresAll pieces f r keep before after
+wraps_restores [] width f r keep before after h = h
+wraps_restores (p ∷ ps) width f r keep before after h =
+    (h.0, wrapped_restores p width f r keep before h.0 h.1, wraps_restores ps width f r keep h.0 after h.2)
+
+pub keeps_text : (text ending : List ℕ) (width : ℕ) (f r : List ℕ) (keep : Bool) (lines : List (List ℕ))
+    → WrapsText text ending width f r keep lines → KeepsText text ending f r keep lines
+keeps_text text ending width f r keep lines w = (w.0, w.1, wraps_restores w.0 width f r keep [] lines w.2)

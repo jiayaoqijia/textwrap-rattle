@@ -1,0 +1,19 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Wrapping, filling, indenting and dedenting text, with the behaviour of the Rust crate `textwrap` built without its
+//! default features: words are split at ASCII spaces, lines are filled first-fit, and a character is one column wide
+//! below U+1100 and two from there on. The work is done on the bytes of the text.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod words;
+mod indentation;
+mod options;
+mod wrap;
+
+pub use words::{break_words, display_width, display_width_bytes, find_words, split_words, Word};
+pub use indentation::{dedent, indent};
+pub use options::{LineEnding, Options, WordSplitter};
+pub use wrap::{fill, wrap, wrap_bytes, wrap_first_fit};

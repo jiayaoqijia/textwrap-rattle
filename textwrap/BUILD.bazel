@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "textwrap",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//unicode_width",
+        "@rattle//library/std",
+    ],
+)

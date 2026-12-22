@@ -1,0 +1,26 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Texts cut into pieces, and pieces joined.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from native.Bool use leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The bytes of slices.
+abbrev pub texts : List (RefValue (List ℕ)) → List (List ℕ)
+texts [] = []
+texts (piece ∷ rest) = piece.now ∷ texts rest
+
+-- The bytes from `from` to `to`, or none if those aren't places in that order.
+abbrev pub part : (bytes : List ℕ) (from to : ℕ) → List ℕ
+part bytes from to = cond (leb from to && leb to (length bytes)) (drop from (take to bytes)) []
+
+-- The pieces with `sep` between each two.
+abbrev pub join : (sep : List ℕ) → List (List ℕ) → List ℕ
+join sep [] = []
+join sep (piece ∷ []) = piece
+join sep (piece ∷ next ∷ rest) = piece ++ sep ++ join sep (next ∷ rest)

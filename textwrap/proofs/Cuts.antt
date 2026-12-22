@@ -1,0 +1,51 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Where characters start: at 0, at the end, before an ASCII byte, and in UTF-8 after one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.textwrap.specs use Cut, Spaces
+from Rattle.textwrap.types use words-Word
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at_start : (t : List ℕ) → IsBoundary t 0
+at_start t = (omega, λ _ h _. absurd (omega only h))
+
+pub at_end : (t : List ℕ) → IsBoundary t (length t)
+at_end t = (omega, λ byte _ e. absurd (cc only (e, get_elem?-eq-none t {n = length t} omega)))
+
+-- Before a space.
+pub before_space : (t : List ℕ) (i : ℕ) → i < length t → get_or t i 0 ≡ 32 → IsBoundary t i
+before_space t i short at =
+    before_ascii t i 32 (get_elem?-eq-get_or t 0 {n = i} short ∙ ap some at) omega
+
+-- After an ASCII byte, in UTF-8.
+pub after_byte : (t : List ℕ) (i : ℕ) → is_utf8 t ≡ true → 0 < i → i ≤ length t → get_or t (i - 1) 0 < 128
+    → IsBoundary t i
+after_byte t i h pos fits small =
+    let short : i - 1 < length t = omega in
+    let one : IsBoundary t (suc (i - 1)) =
+      after_ascii t (i - 1) (get_or t (i - 1) 0) h (get_elem?-eq-get_or t 0 {n = i - 1} short) small in
+    let same : suc (i - 1) ≡ i = omega in
+    subst (IsBoundary t) same one
+
+-- The end of a word without its spaces, if the end with them is a boundary.
+pub word_end_cut : (t : List ℕ) (we e : ℕ) → we ≤ e → Spaces t we e → IsBoundary t e → IsBoundary t we
+word_end_cut t we e le sp at =
+    let cases : (we < e) ⊎ (we ≡ e) = omega in
+    elim cases [
+      | inl lt ↦ before_space t we (omega only (lt, at.0)) (sp we omega lt)
+      | inr same ↦ subst (IsBoundary t) (sym same) at
+    ]
+
+pub cut_snoc : (t : List ℕ) (ws : List words-Word) (w : words-Word) → Cut t ws
+    → IsBoundary t w.start → IsBoundary t w.word_end → IsBoundary t w.end → Cut t (ws ++ (w ∷ []))
+cut_snoc _ [] _ _ a b c = (a, b, c, tt)
+cut_snoc t (v ∷ vs) w h a b c = (h.0, h.1, h.2, cut_snoc t vs w h.3 a b c)

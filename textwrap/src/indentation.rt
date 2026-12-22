@@ -1,0 +1,208 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Adding and removing a prefix of each line, as in `src/indentation.rs` of the crate.
+
+use crate::words::part;
+use crate::wrap::{push_all, to_string};
+use std::str::from_utf8;
+use std::string::String;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+
+/// The bytes as text. They are UTF-8, so nothing is lost.
+fn as_text(bytes: &[u8]) -> &str
+    requires { is_utf8 bytes.now ≡ true }
+    ensures { result.now ≡ bytes.now }
+{
+    match from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => "",
+    }
+}
+
+/// The bytes of the whitespace that the text starts with.
+fn leading_whitespace(text: &str) -> usize
+    ensures { result ≡ specs.lead (characters_of text.now) }
+{
+    let mut rest = text.chars();
+    let mut at: usize = 0;
+    'scan: while let Some(c) = rest.next() {
+        if !c.is_whitespace() {
+            return at;
+        }
+        at += c.len_utf8();
+    }
+    at
+}
+
+/// Where the last character that is not whitespace ends, or 0.
+fn trimmed_length(text: &str) -> usize
+    ensures { result ≡ specs.last_end 0 0 (characters_of text.now) }
+{
+    let mut rest = text.chars();
+    let mut at: usize = 0;
+    let mut trimmed: usize = 0;
+    'scan: while let Some(c) = rest.next() {
+        at += c.len_utf8();
+        if !c.is_whitespace() {
+            trimmed = at;
+        }
+    }
+    trimmed
+}
+
+/// Where, in bytes of `line`, its characters and those of `prefix` first differ, or the length of `line` if one of them
+/// ends first.
+fn first_differ(line: &str, prefix: &str) -> usize
+    ensures { result ≡ specs.first_diff (characters_of line.now) (characters_of prefix.now) 0 (length line.now) }
+{
+    let mut a = line.chars();
+    let mut b = prefix.chars();
+    let mut at: usize = 0;
+    'scan: while let Some(x) = a.next() {
+        match b.next() {
+            Some(y) => {
+                if x != y {
+                    return at;
+                }
+                at += x.len_utf8();
+            }
+            None => {
+                return line.len();
+            }
+        }
+    }
+    line.len()
+}
+
+/// The pieces of the text before each `\n`, then the piece after the last `\n`.
+fn split_pieces(text: &[u8]) -> Vec<&[u8]>
+    ensures { specs.texts result ≡ (specs.nl_split text.now).0 ++ ((specs.nl_split text.now).1 ∷ []) }
+{
+    let mut out = Vec::new();
+    let mut start = 0;
+    for i in 0..text.len() {
+        if text[i] == b'\n' {
+            out.push(part(text, start, i));
+            start = i + 1;
+        }
+    }
+    out.push(part(text, start, text.len()));
+    out
+}
+
+/// The line without a `\r` at its end.
+fn strip_cr(line: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.strip_cr line.now }
+{
+    if line.len() > 0 && line[line.len() - 1] == b'\r' {
+        part(line, 0, line.len() - 1)
+    } else {
+        line
+    }
+}
+
+/// The lines of the text: as `str::split_terminator('\n')`, and if `strip` as `str::lines`.
+fn lines_of(text: &[u8], strip: bool) -> Vec<&[u8]>
+    ensures { specs.texts result ≡ specs.lines_of strip text.now }
+{
+    let pieces = split_pieces(text);
+    let last = pieces.len() - 1;
+    let mut out = Vec::new();
+    for k in 0..last {
+        if strip {
+            out.push(strip_cr(pieces[k]));
+        } else {
+            out.push(pieces[k]);
+        }
+    }
+    if pieces[last].len() > 0 {
+        out.push(pieces[last]);
+    }
+    out
+}
+
+/// Whether the line starts with the prefix.
+fn starts_with(line: &[u8], prefix: &[u8]) -> bool
+    ensures { result ≡ specs.starts prefix.now line.now }
+{
+    if prefix.len() > line.len() {
+        return false;
+    }
+    let mut same = true;
+    for j in 0..prefix.len() {
+        same = same && line[j] == prefix[j];
+    }
+    same
+}
+
+/// The text with `prefix` before each line. A line of only whitespace gets the prefix without the whitespace at its
+/// end.
+pub fn indent(s: &str, prefix: &str) -> String
+    ensures { result ≡ specs.indent s.now prefix.now }
+{
+    let text = s.as_bytes();
+    let whole = prefix.as_bytes();
+    let trimmed = part(whole, 0, trimmed_length(prefix));
+    let pieces = lines_of(text, false);
+    let mut out = Vec::new();
+    for idx in 0..pieces.len() {
+        if idx > 0 {
+            out.push(b'\n');
+        }
+        let line = pieces[idx];
+        if leading_whitespace(as_text(line)) == line.len() {
+            push_all(&mut out, trimmed);
+        } else {
+            push_all(&mut out, whole);
+        }
+        push_all(&mut out, line);
+    }
+    if text.len() > 0 && text[text.len() - 1] == b'\n' {
+        out.push(b'\n');
+    }
+    to_string(out)
+}
+
+/// The text without the whitespace that all its lines that are not blank start with.
+pub fn dedent(s: &str) -> String
+    ensures { result ≡ specs.dedent s.now }
+{
+    let text = s.as_bytes();
+    let all = lines_of(text, true);
+    let mut prefix: &[u8] = part(text, 0, 0);
+    let mut next = all.len();
+    for k in 0..all.len() {
+        if next == all.len() {
+            let line = all[k];
+            let w = leading_whitespace(as_text(line));
+            if w < line.len() {
+                prefix = part(line, 0, w);
+                next = k + 1;
+            }
+        }
+    }
+    for k in next..all.len() {
+        let line = all[k];
+        let differ = first_differ(as_text(line), as_text(prefix));
+        if differ < line.len() && differ < prefix.len() {
+            prefix = part(line, 0, differ);
+        }
+    }
+    let mut out = Vec::new();
+    for k in 0..all.len() {
+        let line = all[k];
+        if starts_with(line, prefix) && leading_whitespace(as_text(line)) < line.len() {
+            push_all(&mut out, part(line, prefix.len(), line.len()));
+        }
+        out.push(b'\n');
+    }
+    if out.len() > 0 && out[out.len() - 1] == b'\n' && !(text.len() > 0 && text[text.len() - 1] == b'\n') {
+        let end = out.len() - 1;
+        out.truncate(end);
+    }
+    to_string(out)
+}

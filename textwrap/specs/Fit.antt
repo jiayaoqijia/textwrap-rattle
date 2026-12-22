@@ -1,0 +1,42 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How wide the lines of first fit are. A line holds the words from `a` up to `b`. Its width is the sum of their widths
+-- and of the spaces between them, not those after its last word. Sums stop at the largest number of a machine word, as
+-- the code's do.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.textwrap.specs.Wrap use fits, sat_add
+from native.Bool use ltb
+from native.List use drop, get_or, length, take
+from std.Bool use cond, false
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub sum_from : ℕ → List (ℕ × ℕ) → ℕ
+sum_from a [] = a
+sum_from a ((w, s) ∷ more) = sum_from (sat_add a (sat_add w s)) more
+
+-- The width of the words from `a` up to `b` with the spaces after each.
+abbrev pub acc : (sizes : List (ℕ × ℕ)) (a b : ℕ) → ℕ
+acc sizes a b = sum_from 0 (drop a (take b sizes))
+
+-- The width of the words from `a` up to `b` with the spaces between them.
+abbrev pub cols : (sizes : List (ℕ × ℕ)) (a b : ℕ) → ℕ
+cols sizes a b = cond (ltb a b) (sat_add (acc sizes a (b - 1)) (get_or sizes (b - 1) (0, 0)).0) 0
+
+-- A line holds one word, or is no wider than its limit.
+abbrev pub LineFits : (sizes : List (ℕ × ℕ)) (limit a b : ℕ) → Type 0
+LineFits sizes limit a b = (b ≡ suc a) ⊎ (cols sizes a b ≤ limit)
+
+-- The line from `a`, then one from each later start, the last up to the end: the first with limit `limit`, the
+-- others with `rest`.
+abbrev pub LinesFit : (sizes : List (ℕ × ℕ)) (limit rest a : ℕ) (later : List ℕ) (n : ℕ) → Type 0
+LinesFit sizes limit rest a [] n = LineFits sizes limit a n
+LinesFit sizes limit rest a (b ∷ more) n = LineFits sizes limit a b × LinesFit sizes rest rest b more n
+
+-- The lines that first fit makes: the first is no wider than `first`, the others no wider than `rest`, unless they
+-- hold one word.
+abbrev pub AllFit : (first rest : ℕ) (sizes : List (ℕ × ℕ)) → Type 0
+AllFit first rest sizes = LinesFit sizes first rest 0 (fits first rest sizes 0 0 0 false) (length sizes)

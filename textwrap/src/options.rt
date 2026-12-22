@@ -1,0 +1,103 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The options of wrapping, with the crate's defaults. The crate's other word separators and wrapping algorithms need
+//! its default features, and are not here.
+
+use std::string::String;
+
+/// The line ending that `wrap` splits at and `fill` joins with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum LineEnding {
+    /// `\n`
+    LF,
+    /// `\r\n`
+    CRLF,
+}
+
+impl LineEnding {
+    pub fn as_str(&self) -> &'static str
+        ensures { (result.now ≡ [ 10 ]) ⊎ (result.now ≡ [ 13, 10 ]) }
+    {
+        match self {
+            LineEnding::LF => "\n",
+            LineEnding::CRLF => "\r\n",
+        }
+    }
+}
+
+/// Where a word may be split, besides between words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum WordSplitter {
+    /// Nowhere.
+    NoHyphenation,
+    /// After a `-` that has a letter or digit on each side.
+    HyphenSplitter,
+}
+
+/// The options of `wrap` and `fill`.
+#[derive(Clone, Debug, Drop)]
+pub struct Options {
+    /// The most columns of a line, indent included.
+    pub width: usize,
+    pub line_ending: LineEnding,
+    /// The indent of the first line.
+    pub initial_indent: String,
+    /// The indent of the other lines.
+    pub subsequent_indent: String,
+    /// Whether a word wider than a line is broken.
+    pub break_words: bool,
+    pub word_splitter: WordSplitter,
+    /// Whether the spaces at the end of a line are kept.
+    pub preserve_trailing_space: bool,
+}
+
+impl Options {
+    /// Options for lines of `width` columns, with the crate's defaults otherwise.
+    pub fn new(width: usize) -> Options {
+        Options {
+            width,
+            line_ending: LineEnding::LF,
+            initial_indent: String::new(),
+            subsequent_indent: String::new(),
+            break_words: true,
+            word_splitter: WordSplitter::HyphenSplitter,
+            preserve_trailing_space: false,
+        }
+    }
+
+    pub fn width(mut self, width: usize) -> Options {
+        self.width = width;
+        self
+    }
+
+    pub fn line_ending(mut self, line_ending: LineEnding) -> Options {
+        self.line_ending = line_ending;
+        self
+    }
+
+    pub fn initial_indent(mut self, indent: &str) -> Options {
+        self.initial_indent = String::from(indent);
+        self
+    }
+
+    pub fn subsequent_indent(mut self, indent: &str) -> Options {
+        self.subsequent_indent = String::from(indent);
+        self
+    }
+
+    pub fn break_words(mut self, yes: bool) -> Options {
+        self.break_words = yes;
+        self
+    }
+
+    pub fn word_splitter(mut self, splitter: WordSplitter) -> Options {
+        self.word_splitter = splitter;
+        self
+    }
+
+    pub fn preserve_trailing_space(mut self, yes: bool) -> Options {
+        self.preserve_trailing_space = yes;
+        self
+    }
+}

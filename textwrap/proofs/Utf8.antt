@@ -1,0 +1,207 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For a UTF-8 text and UTF-8 indents, each line that `wrap` makes is UTF-8, and so is the text of `fill`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use boundary_in_front, test_ascii, test_cut, test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_empty
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.textwrap.crate.proofs.Cuts use at_end, at_start, before_space
+from Rattle.textwrap.specs use
+    AllUtf8, Covers, Cut, Trimmed, WrapsAll, WrapsText, Wrapped, blank, join, line_at, line_end, lines_upto, part,
+    text_of, first_fit, sizes_of, display_width
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.textwrap.types use words-Word
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub utf8_nil : is_utf8 [] ≡ true
+utf8_nil = test_in utf8_empty
+
+pub utf8_cat : (a b : List ℕ) → is_utf8 a ≡ true → is_utf8 b ≡ true → is_utf8 (a ++ b) ≡ true
+utf8_cat a b h k = test_in (utf8_append (test_out a h) (test_out b k))
+
+pub utf8_cond : (c : Bool) (x y : List ℕ) → is_utf8 x ≡ true → is_utf8 y ≡ true → is_utf8 (cond c x y) ≡ true
+utf8_cond true _ _ h _ = h
+utf8_cond false _ _ _ k = k
+
+pub bound_cond : (t : List ℕ) (c : Bool) (x y : ℕ) → IsBoundary t x → IsBoundary t y → IsBoundary t (cond c x y)
+bound_cond _ true _ _ h _ = h
+bound_cond _ false _ _ _ k = k
+
+pub utf8_part : (t : List ℕ) (a b : ℕ) → is_utf8 t ≡ true → IsBoundary t a → IsBoundary t b
+    → is_utf8 (part t a b) ≡ true
+utf8_part t a b h ba bb =
+    elim (bool_cases (leb a b && leb b (length t))) [
+      | inl good ↦
+          let le : a ≤ b = grind only (good) in
+          let fits : b ≤ length t = grind only (good) in
+          let front = (test_cut b t h bb).0 in
+          let inner = boundary_in_front t a b (le, ba, bb) in
+          ap (λ c. is_utf8 (cond c (drop a (take b t)) [])) good ∙ (test_cut a (take b t) front inner).1
+      | inr bad ↦ ap (λ c. is_utf8 (cond c (drop a (take b t)) [])) bad ∙ utf8_nil
+    ]
+
+pub cut_get : (t : List ℕ) (ws : List words-Word) (i : ℕ) → Cut t ws
+    → IsBoundary t (get_or ws i blank).start × IsBoundary t (get_or ws i blank).word_end
+      × IsBoundary t (get_or ws i blank).end
+unfolding get_or
+cut_get t [] _ _ = (at_start t, at_start t, at_start t)
+cut_get t (w ∷ _) zero h = (h.0, h.1, h.2)
+cut_get t (_ ∷ ws) (suc i) h = cut_get t ws i h.3
+
+pub line_at_utf8 : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (indent : List ℕ)
+    (k : ℕ) → is_utf8 line ≡ true → is_utf8 indent ≡ true → Cut line words
+    → is_utf8 (line_at line words starts keep indent k) ≡ true
+line_at_utf8 line words starts keep indent k h hi cut =
+    let to = line_end starts (length words) k in
+    let from = get_or starts k 0 in
+    let a = cut_get line words from cut in
+    let b = cut_get line words (to - 1) cut in
+    let last = get_or words (to - 1) blank in
+    utf8_cond (ltb from to && leb to (length words)) (indent ++ text_of line words from to keep) []
+      (utf8_cat indent (text_of line words from to keep) hi
+        (utf8_part line (get_or words from blank).start (cond keep last.end last.word_end) h a.0
+          (bound_cond line keep last.end last.word_end b.2 b.1)))
+      utf8_nil
+
+pub all_snoc : (xs : List (List ℕ)) (x : List ℕ) → AllUtf8 xs → is_utf8 x ≡ true → AllUtf8 (xs ++ (x ∷ []))
+all_snoc [] _ _ h = (h, tt)
+all_snoc (_ ∷ xs) x a h = (a.0, all_snoc xs x a.1 h)
+
+pub upto_utf8 : (line : List ℕ) (words : List words-Word) (starts : List ℕ) (keep : Bool) (first rest : List ℕ)
+    (before : List (List ℕ)) → is_utf8 line ≡ true → is_utf8 first ≡ true → is_utf8 rest ≡ true → Cut line words
+    → AllUtf8 before → (k : ℕ) → AllUtf8 (lines_upto line words starts keep first rest before k)
+upto_utf8 _ _ _ _ _ _ _ _ _ _ _ a zero = a
+upto_utf8 line words starts keep first rest before h hf hr cut a (suc k) =
+    all_snoc (lines_upto line words starts keep first rest before k)
+      (line_at line words starts keep (cond (eqb (length before + k) 0) first rest) k)
+      (upto_utf8 line words starts keep first rest before h hf hr cut a k)
+      (line_at_utf8 line words starts keep (cond (eqb (length before + k) 0) first rest) k h
+        (utf8_cond (eqb (length before + k) 0) first rest hf hr) cut)
+
+pub wrapped_utf8 : (p : List ℕ) (width : ℕ) (first rest : List ℕ) (keep : Bool) (before after : List (List ℕ))
+    → is_utf8 p ≡ true → is_utf8 first ≡ true → is_utf8 rest ≡ true → AllUtf8 before
+    → Wrapped p width first rest keep before after → AllUtf8 after
+wrapped_utf8 p width first rest keep before after h hf hr a wr =
+    elim wr [
+      | inl fast ↦
+          let e = fast.1 in
+          let tr : Trimmed p e = fast.2 in
+          let at_e : IsBoundary p e =
+            elim (let c : (e < length p) ⊎ (e ≡ length p) = omega only (tr.0) in c) [
+              | inl lt ↦ before_space p e lt (tr.1 e omega lt)
+              | inr same ↦ subst (IsBoundary p) (sym same) (at_end p)
+            ] in
+          subst AllUtf8 (sym fast.3)
+            (all_snoc before (cond keep p (part p 0 e)) a (utf8_cond keep p (part p 0 e) h (utf8_part p 0 e h (at_start p) at_e)))
+      | inr slow ↦
+          let starts = first_fit (width - display_width (characters_of first)) (width - display_width (characters_of rest))
+            (sizes_of slow.1) in
+          subst AllUtf8 (sym slow.4)
+            (upto_utf8 p slow.1 starts keep first rest before h hf hr (slow.3 h) a (length starts))
+    ]
+
+pub wraps_utf8 : (pieces : List (List ℕ)) (width : ℕ) (first rest : List ℕ) (keep : Bool)
+    (before after : List (List ℕ)) → AllUtf8 pieces → is_utf8 first ≡ true → is_utf8 rest ≡ true
+    → AllUtf8 before → WrapsAll pieces width first rest keep before after → AllUtf8 after
+wraps_utf8 [] _ _ _ _ before after _ _ _ a w = subst AllUtf8 (sym w) a
+wraps_utf8 (p ∷ ps) width first rest keep before after hp hf hr a w =
+    wraps_utf8 ps width first rest keep w.0 after hp.1 hf hr (wrapped_utf8 p width first rest keep before w.0 hp.0 hf hr a w.1) w.2
+
+-- ---- Cutting a text where an ASCII byte follows.
+
+pub take_front : (p x : List ℕ) → take (length p) (p ++ x) ≡ p
+unfolding take length
+take_front [] _ = refl
+take_front (b ∷ p) x = ap (λ r. b ∷ r) (take_front p x)
+
+pub drop_front : (p x : List ℕ) → drop (length p) (p ++ x) ≡ x
+unfolding drop length
+drop_front [] _ = refl
+drop_front (_ ∷ p) x = drop_front p x
+
+at_front : (p x : List ℕ) (b : ℕ) → get_elem? (p ++ (b ∷ x)) (length p) ≡ some b
+unfolding get_elem? length
+at_front [] _ _ = refl
+at_front (_ ∷ p) x b = at_front p x b
+
+len_le : (p x : List ℕ) → length p ≤ length (p ++ x)
+unfolding length
+len_le [] _ = omega
+len_le (_ ∷ p) x = omega only (len_le p x)
+
+-- A UTF-8 text with an ASCII byte at the end of `p` is UTF-8 on each side.
+pub split_ascii : (p x : List ℕ) (b : ℕ) → b < 0x80 → is_utf8 (p ++ (b ∷ x)) ≡ true
+    → (is_utf8 p ≡ true) × (is_utf8 x ≡ true)
+split_ascii p x b small h =
+    let at : IsBoundary (p ++ (b ∷ x)) (length p) =
+      (len_le p (b ∷ x), λ byte _ e. let same : byte ≡ b = cc only (e, at_front p x b) in λ q. absurd (omega only (q, same, small))) in
+    let cut = test_cut (length p) (p ++ (b ∷ x)) h at in
+    (sym (ap is_utf8 (take_front p (b ∷ x))) ∙ cut.0,
+      sym (test_ascii b x small) ∙ sym (ap is_utf8 (drop_front p (b ∷ x))) ∙ cut.1)
+
+ending_parts : (p e j : List ℕ) → (e ≡ 10 ∷ []) ⊎ (e ≡ 13 ∷ 10 ∷ []) → is_utf8 ((p ++ e) ++ j) ≡ true
+    → (is_utf8 p ≡ true) × (is_utf8 j ≡ true)
+ending_parts p e j ends h =
+    let h2 : is_utf8 (p ++ (e ++ j)) ≡ true = ap is_utf8 (sym (append_assoc p e j)) ∙ h in
+    elim ends [
+      | inl one ↦
+          split_ascii p j 10 omega (subst (λ x. is_utf8 (p ++ (x ++ j)) ≡ true) one h2)
+      | inr two ↦
+          let s = split_ascii p (10 ∷ j) 13 omega (subst (λ x. is_utf8 (p ++ (x ++ j)) ≡ true) two h2) in
+          (s.0, sym (test_ascii 10 j omega) ∙ s.1)
+    ]
+
+pub pieces_utf8 : (e : List ℕ) (ps : List (List ℕ)) → (e ≡ 10 ∷ []) ⊎ (e ≡ 13 ∷ 10 ∷ [])
+    → is_utf8 (join e ps) ≡ true → AllUtf8 ps
+pieces_utf8 _ [] _ _ = tt
+pieces_utf8 _ (p ∷ []) _ h = (h, tt)
+pieces_utf8 e (p ∷ q ∷ r) ends h =
+    let s = ending_parts p e (join e (q ∷ r)) ends h in
+    (s.0, pieces_utf8 e (q ∷ r) ends s.1)
+
+pub join_utf8 : (e : List ℕ) (ls : List (List ℕ)) → is_utf8 e ≡ true → AllUtf8 ls → is_utf8 (join e ls) ≡ true
+join_utf8 _ [] _ _ = utf8_nil
+join_utf8 _ (l ∷ []) _ a = a.0
+join_utf8 e (l ∷ m ∷ r) he a = utf8_cat (l ++ e) (join e (m ∷ r)) (utf8_cat l e a.0 he) (join_utf8 e (m ∷ r) he a.1)
+
+pub text_utf8 : (text e : List ℕ) (width : ℕ) (first rest : List ℕ) (keep : Bool) (lines : List (List ℕ))
+    → is_utf8 text ≡ true → is_utf8 first ≡ true → is_utf8 rest ≡ true → (e ≡ 10 ∷ []) ⊎ (e ≡ 13 ∷ 10 ∷ [])
+    → WrapsText text e width first rest keep lines → AllUtf8 lines
+text_utf8 text e width first rest keep lines h hf hr ends w =
+    wraps_utf8 w.0 width first rest keep [] lines
+      (pieces_utf8 e w.0 ends (ap is_utf8 w.1 ∙ h)) hf hr tt w.2
+
+pub trimmed_utf8 : (p : List ℕ) (e : ℕ) → is_utf8 p ≡ true → Trimmed p e → is_utf8 (part p 0 e) ≡ true
+trimmed_utf8 p e h tr =
+    let at_e : IsBoundary p e =
+      elim (let c : (e < length p) ⊎ (e ≡ length p) = omega only (tr.0) in c) [
+        | inl lt ↦ before_space p e lt (tr.1 e omega lt)
+        | inr same ↦ subst (IsBoundary p) (sym same) (at_end p)
+      ] in
+    utf8_part p 0 e h (at_start p) at_e
+
+pub join_snoc : (e x v : List ℕ) (xs : List (List ℕ)) → join e ((x ∷ xs) ++ (v ∷ [])) ≡ (join e (x ∷ xs) ++ e) ++ v
+join_snoc e x v [] = refl
+join_snoc e x v (y ∷ ys) =
+    ap (λ r. (x ++ e) ++ r) (join_snoc e y v ys)
+    ∙ sym (append_assoc (x ++ e) (join e (y ∷ ys) ++ e) v)
+    ∙ ap (λ r. r ++ v) (sym (append_assoc (x ++ e) (join e (y ∷ ys)) e))
+
+pub join_snoc2 : (e v : List ℕ) (xs : List (List ℕ))
+    → join e (xs ++ (v ∷ [])) ≡ cond (eqb (length xs) 0) v ((join e xs ++ e) ++ v)
+join_snoc2 e v [] = refl
+join_snoc2 e v (x ∷ xs) =
+    let f : eqb (length (x ∷ xs)) 0 ≡ false = grind (lengths) in
+    join_snoc e x v xs ∙ sym (ap (λ b. cond b v ((join e (x ∷ xs) ++ e) ++ v)) f)

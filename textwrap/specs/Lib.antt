@@ -1,0 +1,22 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Words
+pub mod Wrap
+pub mod Width
+pub mod Lines
+
+pub from Words use Covers, Cut, Spaces, Splits
+pub from Wrap use first_fit, fits, sat_add
+pub from Width use ansi_step, char_columns, columns, display_width
+pub from Lines use join, part, texts
+pub mod Indent
+pub from Indent use
+    all_eq, common, cut_at, dedent, dedent_body, dedent_end, dedent_line, ends_nl, first_diff, first_prefix, fix_cr, indent,
+    indent_line, is_blank, last_end, lead, lines_of, nl_go, nl_split, shorten, shorten_all, starts, strip_cr, trim_prefix
+pub mod Fit
+pub from Fit use AllFit, LineFits, LinesFit, acc, cols, sum_from
+pub mod Assemble
+pub mod Restore
+pub from Restore use AllSpaces, Gaps, Indented, IndentsOf, KeepsText, Restores, RestoresAll, glue
+pub from Assemble use AllUtf8, Trimmed, WrapsAll, WrapsText, Wrapped, fill_short, has_byte, blank, line_at, line_end, lines_upto, short, sizes_of, text_of

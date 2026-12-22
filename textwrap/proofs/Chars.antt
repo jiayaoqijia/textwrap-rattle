@@ -1,0 +1,215 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Cuts of UTF-8 where characters start, and the lines of a UTF-8 text, are UTF-8.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_after
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode, encode_all
+from Rattle.textwrap.crate.proofs.Lines use join_split, part_is
+from Rattle.textwrap.crate.proofs.Utf8 use
+    bool_cases, join_utf8, pieces_utf8, split_ascii, take_front, utf8_cat, utf8_cond, utf8_nil
+from Rattle.textwrap.specs use
+    AllUtf8, first_diff, fix_cr, join, last_end, lead, lines_of, nl_go, nl_split, part, strip_cr
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, take, take-append-drop, take-length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Characters.
+
+pub scalars_take : (cs : List ℕ) (k : ℕ) → AreScalars cs → AreScalars (take k cs)
+unfolding take
+scalars_take [] zero _ = tt
+scalars_take [] (suc k) _ = tt
+scalars_take (c ∷ cs) zero _ = tt
+scalars_take (c ∷ cs) (suc k) h = (h.0, scalars_take cs k h.1)
+
+pub encode_all_append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode_all_append [] ys = refl
+encode_all_append (c ∷ xs) ys =
+    ap (λ r. encode c ++ r) (encode_all_append xs ys) ∙ sym (append_assoc (encode c) (encode_all xs) (encode_all ys))
+
+pub part_front : (a b : List ℕ) → part (a ++ b) 0 (length a) ≡ a
+part_front a b =
+    part_is (a ++ b) 0 (length a) omega (grind (lengths)) ∙ (let d : drop 0 (take (length a) (a ++ b)) ≡ take (length a) (a ++ b) = grind in d)
+    ∙ take_front a b
+
+-- The bytes of the first `k` characters of UTF-8 are UTF-8.
+pub cut_utf8 : (cs : List ℕ) → AreScalars cs → (k : ℕ)
+    → is_utf8 (part (encode_all cs) 0 (length (encode_all (take k cs)))) ≡ true
+cut_utf8 cs sc k =
+    let split : encode_all cs ≡ encode_all (take k cs) ++ encode_all (drop k cs) =
+      ap encode_all (sym (take-append-drop k cs)) ∙ encode_all_append (take k cs) (drop k cs) in
+    ap (λ t. is_utf8 (part t 0 (length (encode_all (take k cs))))) split
+    ∙ ap is_utf8 (part_front (encode_all (take k cs)) (encode_all (drop k cs)))
+    ∙ test_in (take k cs, scalars_take cs k sc, refl)
+
+-- A place counted in whole characters.
+abbrev pub CharCut : (cs : List ℕ) (n : ℕ) → Type 0
+CharCut cs n = (k : ℕ) × (n ≡ length (encode_all (take k cs)))
+
+pub cut_part_utf8 : (t : List ℕ) (n : ℕ) → is_utf8 t ≡ true → CharCut (characters_of t) n → is_utf8 (part t 0 n) ≡ true
+cut_part_utf8 t n h c =
+    let u : IsUtf8 t = test_out t h in
+    let back : characters_of t ≡ u.0 = ap characters_of u.2 ∙ characters_back u.0 u.1 in
+    let n_is : n ≡ length (encode_all (take c.0 u.0)) = c.1 ∙ ap (λ x. length (encode_all (take c.0 x))) back in
+    ap (λ m. is_utf8 (part t 0 m)) n_is ∙ ap (λ x. is_utf8 (part x 0 (length (encode_all (take c.0 u.0))))) u.2
+    ∙ cut_utf8 u.0 u.1 c.0
+
+pub take_one_more : (p r : List ℕ) (c : ℕ) → take (suc (length p)) (p ++ (c ∷ r)) ≡ p ++ (c ∷ [])
+unfolding take length
+take_one_more [] r c = refl
+take_one_more (x ∷ p) r c = ap (λ l. x ∷ l) (take_one_more p r c)
+
+pub lead_cut : (cs : List ℕ) → CharCut cs (lead cs)
+unfolding take
+lead_cut [] = (0, refl)
+lead_cut (c ∷ cs) =
+    elim (bool_cases (is_whitespace c)) [
+      | inl ws ↦
+          let ih = lead_cut cs in
+          (suc ih.0, ap (λ b. cond b (length (encode c) + lead cs) 0) ws ∙ grind (lengths, ih.1))
+      | inr nw ↦ (0, ap (λ b. cond b (length (encode c) + lead cs) 0) nw)
+    ]
+
+pub last_cut : (pre cs : List ℕ) (acc at : ℕ) → at ≡ length (encode_all pre) → CharCut (pre ++ cs) acc
+    → CharCut (pre ++ cs) (last_end acc at cs)
+last_cut pre [] acc at _ h = h
+last_cut pre (c ∷ cs) acc at e h =
+    let at2 = at + length (encode c) in
+    let pre2 = pre ++ (c ∷ []) in
+    let re : pre2 ++ cs ≡ pre ++ (c ∷ cs) = append_assoc pre (c ∷ []) cs in
+    let e2 : at2 ≡ length (encode_all pre2) =
+      ap (λ x. x + length (encode c)) e ∙ grind (lengths, encode_all_append pre (c ∷ [])) in
+    let here : CharCut (pre ++ (c ∷ cs)) at2 =
+      (suc (length pre), e2 ∙ ap (λ x. length (encode_all x)) (sym (take_one_more pre cs c))) in
+    let acc2 : CharCut (pre ++ (c ∷ cs)) (cond (is_whitespace c) acc at2) =
+      elim (bool_cases (is_whitespace c)) [
+        | inl ws ↦ subst (CharCut (pre ++ (c ∷ cs))) (sym (ap (λ b. cond b acc at2) ws)) h
+        | inr nw ↦ subst (CharCut (pre ++ (c ∷ cs))) (sym (ap (λ b. cond b acc at2) nw)) here
+      ] in
+    subst (λ l. CharCut l (last_end acc at (c ∷ cs))) re
+      (last_cut pre2 cs (cond (is_whitespace c) acc at2) at2 e2 (subst (λ l. CharCut l (cond (is_whitespace c) acc at2)) (sym re) acc2))
+
+pub diff_cut : (pre xs ys : List ℕ) (at d : ℕ) → at ≡ length (encode_all pre)
+    → (first_diff xs ys at d ≡ d) ⊎ CharCut (pre ++ xs) (first_diff xs ys at d)
+diff_cut pre [] ys at d _ = inl refl
+diff_cut pre (a ∷ xs) [] at d _ = inl refl
+diff_cut pre (a ∷ xs) (b ∷ ys) at d e =
+    let at2 = at + length (encode a) in
+    let pre2 = pre ++ (a ∷ []) in
+    let re : pre2 ++ xs ≡ pre ++ (a ∷ xs) = append_assoc pre (a ∷ []) xs in
+    elim (bool_cases (eqb a b)) [
+      | inl same ↦
+          let st : first_diff (a ∷ xs) (b ∷ ys) at d ≡ first_diff xs ys at2 d =
+            ap (λ c. cond c (first_diff xs ys at2 d) at) same in
+          let e2 : at2 ≡ length (encode_all pre2) =
+            ap (λ x. x + length (encode a)) e ∙ grind (lengths, encode_all_append pre (a ∷ [])) in
+          elim (diff_cut pre2 xs ys at2 d e2) [
+            | inl dd ↦ inl (st ∙ dd)
+            | inr cc ↦ inr (subst (λ l. CharCut l (first_diff (a ∷ xs) (b ∷ ys) at d)) re
+                (subst (CharCut (pre2 ++ xs)) (sym st) cc))
+          ]
+      | inr other ↦
+          let st : first_diff (a ∷ xs) (b ∷ ys) at d ≡ at = ap (λ c. cond c (first_diff xs ys at2 d) at) other in
+          inr (length pre, st ∙ e ∙ ap (λ x. length (encode_all x)) (sym (take_front pre (a ∷ xs))))
+    ]
+
+-- After a UTF-8 start, the rest of UTF-8 is UTF-8.
+pub utf8_drop_prefix : (ps : List ℕ) → AreScalars ps → (q : List ℕ) → IsUtf8 (encode_all ps ++ q) → IsUtf8 q
+utf8_drop_prefix [] _ q h = h
+utf8_drop_prefix (c ∷ ps) sc q h =
+    let R = encode_all ps ++ q in
+    let whole : IsUtf8 (encode c ++ R) = subst IsUtf8 (append_assoc (encode c) (encode_all ps) q) h in
+    utf8_drop_prefix ps sc.1 q (utf8_after c R (sc.0, refl) whole)
+
+pub utf8_after_prefix : (p q : List ℕ) → is_utf8 p ≡ true → is_utf8 (p ++ q) ≡ true → is_utf8 q ≡ true
+utf8_after_prefix p q hp h =
+    let u : IsUtf8 p = test_out p hp in
+    test_in (utf8_drop_prefix u.0 u.1 q (subst (λ x. IsUtf8 (x ++ q)) u.2 (test_out (p ++ q) h)))
+
+-- ---- Lines.
+
+pub nl_go_join : (done : List (List ℕ)) (cur rest : List ℕ)
+    → join (10 ∷ []) ((nl_go done cur rest).0 ++ ((nl_go done cur rest).1 ∷ [])) ≡ join (10 ∷ []) (done ++ ((cur ++ rest) ∷ []))
+nl_go_join done cur [] = ap (λ x. join (10 ∷ []) (done ++ (x ∷ []))) (sym (append-nil cur))
+nl_go_join done cur (b ∷ r) =
+    elim (bool_cases (eqb b 10)) [
+      | inl nl ↦
+          let b10 : b ≡ 10 = grind only (nl) in
+          let st = ap (λ c. cond c (nl_go (done ++ (cur ∷ [])) [] r) (nl_go done (cur ++ (b ∷ [])) r)) nl in
+          ap (λ p. join (10 ∷ []) (p.0 ++ (p.1 ∷ []))) st
+          ∙ nl_go_join (done ++ (cur ∷ [])) [] r
+          ∙ sym (join_split (10 ∷ []) done cur r)
+          ∙ ap (λ x. join (10 ∷ []) (done ++ (x ∷ []))) (append_assoc cur (10 ∷ []) r ∙ ap (λ v. cur ++ (v ∷ r)) (sym b10))
+      | inr other ↦
+          let st = ap (λ c. cond c (nl_go (done ++ (cur ∷ [])) [] r) (nl_go done (cur ++ (b ∷ [])) r)) other in
+          ap (λ p. join (10 ∷ []) (p.0 ++ (p.1 ∷ []))) st
+          ∙ nl_go_join done (cur ++ (b ∷ [])) r
+          ∙ ap (λ x. join (10 ∷ []) (done ++ (x ∷ []))) (append_assoc cur (b ∷ []) r)
+    ]
+
+pub nl_join : (t : List ℕ) → join (10 ∷ []) ((nl_split t).0 ++ ((nl_split t).1 ∷ [])) ≡ t
+nl_join t = nl_go_join [] [] t
+
+pub all_append : (xs ys : List (List ℕ)) → AllUtf8 xs → AllUtf8 ys → AllUtf8 (xs ++ ys)
+all_append [] ys _ h = h
+all_append (x ∷ xs) ys a h = (a.0, all_append xs ys a.1 h)
+
+pub all_front : (xs ys : List (List ℕ)) → AllUtf8 (xs ++ ys) → AllUtf8 xs × AllUtf8 ys
+all_front [] ys h = (tt, h)
+all_front (x ∷ xs) ys h = let r = all_front xs ys h.1 in ((h.0, r.0), r.1)
+
+pub all_map : (f : List ℕ → List ℕ) (xs : List (List ℕ)) → ((x : List ℕ) → is_utf8 x ≡ true → is_utf8 (f x) ≡ true)
+    → AllUtf8 xs → AllUtf8 (map f xs)
+all_map f [] _ _ = tt
+all_map f (x ∷ xs) k a = (k x a.0, all_map f xs k a.1)
+
+pub all_get : (xs : List (List ℕ)) (k : ℕ) (v : List ℕ) → AllUtf8 xs → get_elem? xs k ≡ some v → is_utf8 v ≡ true
+unfolding get_elem?
+all_get [] k v _ h = absurd (cc only (h))
+all_get (x ∷ xs) zero v a h = let e : x ≡ v = cc only (h) in subst (λ y. is_utf8 y ≡ true) e a.0
+all_get (x ∷ xs) (suc k) v a h = all_get xs k v a.1 h
+
+pub strip_utf8 : (l : List ℕ) → is_utf8 l ≡ true → is_utf8 (strip_cr l) ≡ true
+strip_utf8 l h =
+    let C = ltb 0 (length l) && eqb (get_or l (length l - 1) 0) 13 in
+    elim (bool_cases C) [
+      | inl yes13 ↦
+          let n = length l - 1 in
+          let lt : n < length l = grind only (yes13) in
+          let last : get_or l n 0 ≡ 13 = grind only (yes13) in
+          let whole : l ≡ take n l ++ (13 ∷ []) =
+            let tl : take (n + 1) l ≡ l = ap (λ m. take m l) (let q : n + 1 ≡ length l = omega only (lt) in q) ∙ take-length l in
+            let at : get_elem? l n ≡ some 13 = get_elem?-eq-get_or l 0 lt ∙ ap some last in
+            sym tl ∙ take_next l n at in
+          let pt : part l 0 n ≡ take n l = grind (lengths, lt) in
+          ap (λ c. is_utf8 (cond c (part l 0 n) l)) yes13 ∙ ap is_utf8 pt
+          ∙ (split_ascii (take n l) [] 13 omega (ap is_utf8 (sym whole) ∙ h)).0
+      | inr no13 ↦ ap (λ c. is_utf8 (cond c (part l 0 (length l - 1)) l)) no13 ∙ h
+    ]
+
+pub lines_utf8 : (strip : Bool) (t : List ℕ) → is_utf8 t ≡ true → AllUtf8 (lines_of strip t)
+lines_utf8 strip t h =
+    let D = (nl_split t).0 in
+    let L = (nl_split t).1 in
+    let all : AllUtf8 (D ++ (L ∷ [])) = pieces_utf8 (10 ∷ []) (D ++ (L ∷ [])) (inl refl) (ap is_utf8 (nl_join t) ∙ h) in
+    let parts = all_front D (L ∷ []) all in
+    let fixu : (x : List ℕ) → is_utf8 x ≡ true → is_utf8 (fix_cr strip x) ≡ true =
+      λ x hx. utf8_cond strip (strip_cr x) x (strip_utf8 x hx) hx in
+    all_append (map (fix_cr strip) D) (cond (eqb (length L) 0) [] (L ∷ []))
+      (all_map (fix_cr strip) D fixu parts.0)
+      (elim (bool_cases (eqb (length L) 0)) [
+        | inl z ↦ subst AllUtf8 (sym (ap (λ c. cond c [] (L ∷ [])) z)) tt
+        | inr nz ↦ subst AllUtf8 (sym (ap (λ c. cond c [] (L ∷ [])) nz)) parts.1
+      ])

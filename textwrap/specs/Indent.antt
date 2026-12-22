@@ -1,0 +1,130 @@
+-- Copyright 2026 The textwrap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `indent` and `dedent`, over the lines of a text. Whitespace is that of `char::is_whitespace`, counted in characters
+-- of UTF-8.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.textwrap.specs.Lines use join, part
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+-- ---- Lines.
+
+-- The text cut at each `\n`: the pieces before each `\n` that are done, the piece being read, and the bytes left.
+abbrev pub nl_go : (done : List (List ℕ)) (cur rest : List ℕ) → List (List ℕ) × List ℕ
+nl_go done cur [] = (done, cur)
+nl_go done cur (b ∷ r) = cond (eqb b 10) (nl_go (done ++ (cur ∷ [])) [] r) (nl_go done (cur ++ (b ∷ [])) r)
+
+-- The pieces of the text before each `\n`, and the piece after the last `\n`.
+abbrev pub nl_split : List ℕ → List (List ℕ) × List ℕ
+nl_split text = nl_go [] [] text
+
+-- A line without the `\r` at its end, if it has one.
+abbrev pub strip_cr : List ℕ → List ℕ
+strip_cr l = cond (ltb 0 (length l) && eqb (get_or l (length l - 1) 0) 13) (part l 0 (length l - 1)) l
+
+abbrev pub fix_cr : Bool → List ℕ → List ℕ
+fix_cr strip l = cond strip (strip_cr l) l
+
+-- The lines of the text: those ended by `\n`, without a `\r` before it if `strip`, and the rest after the last `\n` if
+-- it is not empty. These are the lines of `str::split_terminator('\n')`, and with `strip` those of `str::lines`.
+abbrev pub lines_of : (strip : Bool) (text : List ℕ) → List (List ℕ)
+lines_of strip text =
+    map (fix_cr strip) (nl_split text).0 ++ cond (eqb (length (nl_split text).1) 0) [] ((nl_split text).1 ∷ [])
+
+abbrev pub ends_nl : List ℕ → Bool
+ends_nl text = ltb 0 (length text) && eqb (get_or text (length text - 1) 0) 10
+
+-- ---- Whitespace.
+
+-- The bytes of the whitespace that the characters start with.
+abbrev pub lead : List ℕ → ℕ
+lead [] = 0
+lead (c ∷ cs) = cond (is_whitespace c) (length (encode c) + lead cs) 0
+
+-- Where the last character that is not whitespace ends. The characters start at byte `at`; `acc` is the answer for the
+-- characters before them.
+abbrev pub last_end : (acc at : ℕ) → List ℕ → ℕ
+last_end acc at [] = acc
+last_end acc at (c ∷ cs) = last_end (cond (is_whitespace c) acc (at + length (encode c))) (at + length (encode c)) cs
+
+-- Whether a line is only whitespace.
+abbrev pub is_blank : List ℕ → Bool
+is_blank l = eqb (lead (characters_of l)) (length l)
+
+-- ---- `indent`.
+
+abbrev pub indent_line : (whole trimmed line : List ℕ) → List ℕ
+indent_line whole trimmed line = cond (is_blank line) trimmed whole ++ line
+
+-- The prefix without the whitespace at its end.
+abbrev pub trim_prefix : List ℕ → List ℕ
+trim_prefix prefix = part prefix 0 (last_end 0 0 (characters_of prefix))
+
+-- Each line of `str::split_terminator('\n')` with the prefix before it, or the trimmed prefix if the line is blank,
+-- joined by `\n`, and a last `\n` if the text has one.
+abbrev pub indent : (text prefix : List ℕ) → List ℕ
+indent text prefix =
+    join (10 ∷ []) (map (indent_line prefix (trim_prefix prefix)) (lines_of false text))
+    ++ cond (ends_nl text) (10 ∷ []) []
+
+-- ---- `dedent`.
+
+-- The leading whitespace of the first line that is not blank, and the lines after it.
+abbrev pub first_prefix : List (List ℕ) → List ℕ × List (List ℕ)
+first_prefix [] = ([], [])
+first_prefix (l ∷ ls) =
+    cond (ltb (lead (characters_of l)) (length l)) (part l 0 (lead (characters_of l)), ls) (first_prefix ls)
+
+-- Where, in bytes of the first, two lists of characters first differ, or `d` if one ends first.
+abbrev pub first_diff : (xs ys : List ℕ) (at d : ℕ) → ℕ
+first_diff [] ys at d = d
+first_diff (a ∷ xs) [] at d = d
+first_diff (a ∷ xs) (b ∷ ys) at d = cond (eqb a b) (first_diff xs ys (at + length (encode a)) d) at
+
+abbrev pub cut_at : (prefix line : List ℕ) (d : ℕ) → List ℕ
+cut_at p l d = cond (ltb d (length l) && ltb d (length p)) (part l 0 d) p
+
+-- The prefix, shortened to where a later line leaves it.
+abbrev pub shorten : (prefix line : List ℕ) → List ℕ
+shorten p l = cut_at p l (first_diff (characters_of l) (characters_of p) 0 (length l))
+
+abbrev pub shorten_all : List ℕ → List (List ℕ) → List ℕ
+shorten_all p [] = p
+shorten_all p (l ∷ ls) = shorten_all (shorten p l) ls
+
+-- The whitespace that the lines share, as the crate finds it.
+abbrev pub common : List (List ℕ) → List ℕ
+common lines = shorten_all (first_prefix lines).0 (first_prefix lines).1
+
+-- Whether the first `n` bytes of `a` and `b` agree.
+abbrev pub all_eq : (a b : List ℕ) (n : ℕ) → Bool
+all_eq a b zero = true
+all_eq a b (suc n) = all_eq a b n && eqb (get_or a n 0) (get_or b n 0)
+
+abbrev pub starts : (prefix line : List ℕ) → Bool
+starts p l = leb (length p) (length l) && all_eq l p (length p)
+
+-- A line without the prefix, if it starts with it and is not blank, else nothing; then `\n`.
+abbrev pub dedent_line : (prefix line : List ℕ) → List ℕ
+dedent_line p l = cond (starts p l && ltb (lead (characters_of l)) (length l)) (drop (length p) l) [] ++ (10 ∷ [])
+
+abbrev pub dedent_body : (prefix : List ℕ) → List (List ℕ) → List ℕ
+dedent_body p [] = []
+dedent_body p (l ∷ ls) = dedent_line p l ++ dedent_body p ls
+
+-- The last `\n` goes if the text has none at its end.
+abbrev pub dedent_end : (body text : List ℕ) → List ℕ
+dedent_end b text =
+    cond (ltb 0 (length b) && eqb (get_or b (length b - 1) 0) 10 && not (ends_nl text)) (take (length b - 1) b) b
+
+-- The lines of `str::lines`, each without the whitespace that they share, then `\n` after each but the last unless the
+-- text ends with one.
+abbrev pub dedent : List ℕ → List ℕ
+dedent text = dedent_end (dedent_body (common (lines_of true text)) (lines_of true text)) text

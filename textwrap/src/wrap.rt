@@ -1,0 +1,311 @@
+// Copyright 2026 The textwrap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Wrapping and filling, as in `src/wrap.rs`, `src/fill.rs` and `wrap_first_fit` of `src/wrap_algorithms.rs` in the
+//! crate.
+
+use crate::options::Options;
+use crate::words::{add, break_words, display_width, find_words, part, split_words, Word};
+use std::string::String;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+
+/// Where each line starts, for words of the given widths and widths of the spaces after them: first fit, which puts
+/// each word on the current line if it fits, and else starts a new line. The first line may be `first` columns wide,
+/// the others `rest`. A word that fits on no line gets a line of its own.
+pub fn wrap_first_fit(sizes: &[(usize, usize)], first: usize, rest: usize) -> Vec<usize>
+    ensures { result ≡ specs.first_fit first rest sizes.now }
+    ensures fit { specs.AllFit first rest sizes.now }
+{
+    let mut starts = Vec::new();
+    starts.push(0);
+    let mut start = 0;
+    let mut width = 0;
+    let mut later = false;
+    let mut idx = 0;
+    for &size in sizes {
+        let line_width = if later { rest } else { first };
+        if add(width, size.0) > line_width && idx > start {
+            starts.push(idx);
+            later = true;
+            start = idx;
+            width = 0;
+        }
+        width = add(width, add(size.0, size.1));
+        idx += 1;
+    }
+    starts
+}
+
+/// Appends `text` to `out`.
+pub(crate) fn push_all(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ text.now }
+{
+    for &b in text {
+        out.push(b);
+    }
+}
+
+/// Where the spaces at the end of the line start.
+fn trimmed_end(line: &[u8]) -> usize
+    ensures { specs.Trimmed line.now result }
+{
+    let mut end = line.len();
+    for _round in 0..line.len() {
+        if end > 0 && line[end - 1] == b' ' {
+            end -= 1;
+        }
+    }
+    end
+}
+
+/// The words of a line as `wrap` cuts it: found, split at hyphens, and broken if they are too wide.
+fn line_words(line: &[u8], options: &Options, rest_width: usize) -> Vec<Word>
+    ensures covers { specs.Covers line.now 0 result (length line.now) }
+    ensures cuts { is_utf8 line.now ≡ true → specs.Cut line.now result }
+{
+    let found = find_words(line);
+    let split = split_words(line, found.as_slice(), options.word_splitter);
+    if options.break_words {
+        let mut broken = break_words(line, split.as_slice(), rest_width);
+        if options.initial_indent.len() > 0 {
+            broken.insert(0, Word { start: 0, word_end: 0, end: 0, width: 0 });
+        }
+        broken
+    } else {
+        split
+    }
+}
+
+/// The width of each word and of the spaces after it.
+fn sizes_of(words: &[Word]) -> Vec<(usize, usize)>
+    ensures { result ≡ specs.sizes_of words.now }
+{
+    let mut sizes = Vec::new();
+    for w in words {
+        sizes.push((w.width, w.end.saturating_sub(w.word_end)));
+    }
+    sizes
+}
+
+/// Line `k` of the words that first fit put on lines starting at `starts`.
+fn line_at(line: &[u8], words: &[Word], starts: &[usize], keep: bool, indent: &[u8], k: usize) -> Vec<u8>
+    requires { k < length starts.now }
+    ensures { result ≡ specs.line_at line.now words.now starts.now keep indent.now k }
+{
+    let from = starts[k];
+    let to = if k + 1 < starts.len() { starts[k + 1] } else { words.len() };
+    let mut out = Vec::new();
+    if from < to && to <= words.len() {
+        push_all(&mut out, indent);
+        let last = words[to - 1];
+        let end = if keep { last.end } else { last.word_end };
+        push_all(&mut out, part(line, words[from].start, end));
+    }
+    out
+}
+
+/// Adds the lines that start at `starts`; the first line of all gets `first` as its indent, the others `rest`.
+fn push_lines(line: &[u8], words: &[Word], starts: &[usize], keep: bool, first: &[u8], rest: &[u8],
+    lines: &mut Vec<Vec<u8>>)
+    ensures {
+        lines.new ≡ specs.lines_upto line.now words.now starts.now keep first.now rest.now lines.old (length starts.now)
+    }
+{
+    for k in 0..starts.len() {
+        let indent = if lines.len() == 0 { first } else { rest };
+        lines.push(line_at(line, words, starts, keep, indent, k));
+    }
+}
+
+/// Wraps one line, without line endings, and adds what it gives to `lines`.
+fn wrap_line(line: &[u8], options: &Options, lines: &mut Vec<Vec<u8>>)
+    ensures {
+        specs.Wrapped line.now options.now.width options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space lines.old lines.new
+    }
+{
+    let first_indent = options.initial_indent.as_bytes();
+    let rest_indent = options.subsequent_indent.as_bytes();
+    let indent = if lines.len() == 0 { first_indent } else { rest_indent };
+    if line.len() < options.width && indent.len() == 0 {
+        let end = trimmed_end(line);
+        let mut out = Vec::new();
+        if options.preserve_trailing_space {
+            push_all(&mut out, line);
+        } else {
+            push_all(&mut out, part(line, 0, end));
+        }
+        lines.push(out);
+        return;
+    }
+    let first_width = options.width.saturating_sub(display_width(options.initial_indent.as_str()));
+    let rest_width = options.width.saturating_sub(display_width(options.subsequent_indent.as_str()));
+    let words = line_words(line, options, rest_width);
+    let sizes = sizes_of(words.as_slice());
+    let starts = wrap_first_fit(sizes.as_slice(), first_width, rest_width);
+    push_lines(line, words.as_slice(), starts.as_slice(), options.preserve_trailing_space, first_indent, rest_indent,
+        lines);
+}
+
+/// Whether the line ending stands at `at` in the text.
+fn ending_at(text: &[u8], at: usize, ending: &[u8]) -> bool
+    requires { at < length text.now }
+    ensures {
+        result ≡ true
+          → (0 < length ending.now) × (at + length ending.now ≤ length text.now)
+            × (specs.part text.now at (at + length ending.now) ≡ ending.now)
+    }
+{
+    ending.len() > 0 && at + ending.len() <= text.len() && part(text, at, at + ending.len()) == ending
+}
+
+/// The pieces of the text between line endings: one more than there are line endings.
+fn split_lines<'a>(text: &'a [u8], ending: &[u8]) -> Vec<&'a [u8]>
+    ensures { specs.join ending.now (specs.texts result) ≡ text.now }
+{
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    for _round in 0..text.len() {
+        if at < text.len() {
+            if ending_at(text, at, ending) {
+                out.push(part(text, start, at));
+                at += ending.len();
+                start = at;
+            } else {
+                at += 1;
+            }
+        }
+    }
+    out.push(part(text, start, text.len()));
+    out
+}
+
+/// Each line of the text between line endings, wrapped.
+fn wrap_pieces(text: &[u8], ending: &[u8], options: &Options) -> Vec<Vec<u8>>
+    ensures {
+        specs.WrapsText text.now ending.now options.now.width options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+    }
+{
+    let pieces = split_lines(text, ending);
+    let mut lines = Vec::new();
+    for line in pieces {
+        wrap_line(line, options, &mut lines);
+    }
+    lines
+}
+
+/// The lines of the text, wrapped, with `ending` as the line ending.
+fn wrap_with(text: &[u8], ending: &[u8], options: &Options) -> Vec<Vec<u8>>
+    ensures {
+        specs.WrapsText text.now ending.now options.now.width options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+    }
+    ensures nothing_lost {
+        specs.KeepsText text.now ending.now options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+    }
+{
+    wrap_pieces(text, ending, options)
+}
+
+/// The lines of the text, wrapped, as bytes.
+pub fn wrap_bytes(text: &[u8], options: &Options) -> Vec<Vec<u8>>
+    ensures {
+        (ending : List ℕ) × ((ending ≡ [ 10 ]) ⊎ (ending ≡ [ 13, 10 ]))
+        × specs.WrapsText text.now ending options.now.width options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+        × specs.KeepsText text.now ending options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+    }
+{
+    wrap_with(text, options.line_ending.as_str().as_bytes(), options)
+}
+
+/// The bytes as a `String`. They are UTF-8, so nothing is lost.
+pub(crate) fn to_string(bytes: Vec<u8>) -> String
+    requires { is_utf8 bytes ≡ true }
+    ensures { result ≡ bytes }
+{
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    }
+}
+
+/// The lines of the text, wrapped to `options.width` columns. Each line ending of the text starts a new line.
+pub fn wrap(text: &str, options: &Options) -> Vec<String>
+    ensures {
+        (ending : List ℕ) × ((ending ≡ [ 10 ]) ⊎ (ending ≡ [ 13, 10 ]))
+        × specs.WrapsText text.now ending options.now.width options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+        × specs.KeepsText text.now ending options.now.initial_indent options.now.subsequent_indent
+            options.now.preserve_trailing_space result
+    }
+{
+    let first = options.initial_indent.as_bytes();
+    let rest = options.subsequent_indent.as_bytes();
+    let ending = options.line_ending.as_str().as_bytes();
+    let lines = wrap_with(text.as_bytes(), ending, options);
+    let mut out = Vec::new();
+    for line in lines {
+        out.push(to_string(line));
+    }
+    out
+}
+
+/// Whether the text has a `\n`.
+fn has_newline(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.has_byte 10 bytes.now }
+{
+    let mut found = false;
+    for &b in bytes {
+        if b == b'\n' {
+            found = true;
+        }
+    }
+    found
+}
+
+/// The lines joined by `ending`.
+fn join_lines(lines: &[Vec<u8>], ending: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.join ending.now lines.now }
+{
+    let mut out = Vec::new();
+    for i in 0..lines.len() {
+        if i > 0 {
+            push_all(&mut out, ending);
+        }
+        push_all(&mut out, lines[i].as_slice());
+    }
+    out
+}
+
+/// The text wrapped, with the lines joined by the line ending. A text with fewer bytes than the width, no `\n` and no
+/// first indent is only cut at its spaces at the end, as in the crate.
+pub fn fill(text: &str, options: &Options) -> String
+    ensures {
+        ((specs.fill_short text.now options.now.width options.now.initial_indent ≡ true)
+          × (e : ℕ) × specs.Trimmed text.now e × (result ≡ specs.part text.now 0 e))
+        ⊎ ((specs.fill_short text.now options.now.width options.now.initial_indent ≡ false)
+          × (ending : List ℕ) × ((ending ≡ [ 10 ]) ⊎ (ending ≡ [ 13, 10 ])) × (lines : List (List ℕ))
+          × specs.WrapsText text.now ending options.now.width options.now.initial_indent options.now.subsequent_indent
+              options.now.preserve_trailing_space lines
+          × (result ≡ specs.join ending lines))
+    }
+{
+    let bytes = text.as_bytes();
+    let first = options.initial_indent.as_bytes();
+    let rest = options.subsequent_indent.as_bytes();
+    if bytes.len() < options.width && !has_newline(bytes) && options.initial_indent.len() == 0 {
+        let mut out = Vec::new();
+        push_all(&mut out, part(bytes, 0, trimmed_end(bytes)));
+        return to_string(out);
+    }
+    let ending = options.line_ending.as_str().as_bytes();
+    let lines = wrap_with(bytes, ending, options);
+    to_string(join_lines(lines.as_slice(), ending))
+}
